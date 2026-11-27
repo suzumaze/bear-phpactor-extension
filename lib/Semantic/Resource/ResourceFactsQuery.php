@@ -21,6 +21,7 @@ use Suzumaze\BearPhpactor\Semantic\Result\SemanticResult;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticStatus;
 use Suzumaze\BearPhpactor\Semantic\Result\Provenance;
 use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
+use Suzumaze\BearPhpactor\Util\BearRelationAttributeArguments;
 use Suzumaze\BearPhpactor\Util\PhpClassDeclaration;
 use Suzumaze\BearPhpactor\Util\PhpAttributeName;
 
@@ -39,10 +40,13 @@ final class ResourceFactsQuery
         'BEAR\ApiDoc\Annotation\Alps' => 'Alps',
         'BEAR\RepositoryModule\Annotation\Cacheable' => 'Cacheable',
         'BEAR\RepositoryModule\Annotation\CacheableResponse' => 'CacheableResponse',
+        'BEAR\RepositoryModule\Annotation\DependsOn' => 'DependsOn',
         'BEAR\RepositoryModule\Annotation\DonutCache' => 'DonutCache',
         'BEAR\RepositoryModule\Annotation\HttpCache' => 'HttpCache',
+        'BEAR\RepositoryModule\Annotation\NoHttpCache' => 'NoHttpCache',
         'BEAR\RepositoryModule\Annotation\Purge' => 'Purge',
         'BEAR\RepositoryModule\Annotation\Refresh' => 'Refresh',
+        'BEAR\RepositoryModule\Annotation\RefreshCache' => 'RefreshCache',
         'BEAR\Resource\Annotation\Embed' => 'Embed',
         'BEAR\Resource\Annotation\JsonSchema' => 'JsonSchema',
         'BEAR\Resource\Annotation\Link' => 'Link',
@@ -330,14 +334,17 @@ final class ResourceFactsQuery
                 continue;
             }
 
+            $arguments = $kind === 'embed'
+                ? BearRelationAttributeArguments::forEmbed($attribute, $source)
+                : BearRelationAttributeArguments::forLink($attribute, $source);
             $targetArgument = $kind === 'embed' ? 'src' : 'href';
-            $target = $this->stringArgument($attribute, $targetArgument, 2, $source);
+            $target = $arguments->stringValue($targetArgument);
             $targetUri = $target === null ? null : $this->targetUri($target, $resource->uri);
             if ($targetUri === null) {
-                $expression = $this->argumentNode($attribute, $targetArgument, 2, $source)?->expression;
+                $expression = $arguments->expression($targetArgument);
                 $unresolved[] = new ResourceUnresolvedRelationFact(
                     $kind,
-                    $this->stringArgument($attribute, 'rel', 1, $source) ?? '',
+                    $arguments->stringValue('rel') ?? '',
                     $resource->uri,
                     $methodName,
                     $targetArgument,
@@ -356,8 +363,8 @@ final class ResourceFactsQuery
 
             $targetMethod = 'onGet';
             if ($kind === 'link') {
-                $linkMethod = $this->stringArgument($attribute, 'method', 3, $source);
-                if ($this->hasArgument($attribute, 'method', 3, $source) && $linkMethod === null) {
+                $linkMethod = $arguments->stringValue('method');
+                if ($arguments->has('method') && $linkMethod === null) {
                     $targetMethod = null;
                 } elseif ($linkMethod !== null && $linkMethod !== '') {
                     $targetMethod = 'on' . ucfirst(strtolower($linkMethod));
@@ -366,7 +373,7 @@ final class ResourceFactsQuery
 
             $relations[] = new ResourceRelationFact(
                 $kind,
-                $this->stringArgument($attribute, 'rel', 1, $source) ?? '',
+                $arguments->stringValue('rel') ?? '',
                 $resource->uri,
                 $methodName,
                 $targetUri,
@@ -483,61 +490,6 @@ final class ResourceFactsQuery
         };
     }
 
-    private function stringArgument(Attribute $attribute, string $name, int $position, string $source): ?string
-    {
-        if (!$attribute->argumentExpressionList instanceof DelimitedList) {
-            return null;
-        }
-        $arguments = iterator_to_array($attribute->argumentExpressionList->getElements(), false);
-        foreach ($arguments as $argument) {
-            if (
-                !$argument instanceof ArgumentExpression
-                || !$argument->name instanceof Token
-                || $argument->name->getText($source) !== $name
-            ) {
-                continue;
-            }
-
-            return $argument->expression instanceof StringLiteral
-                ? $argument->expression->getStringContentsText()
-                : null;
-        }
-
-        $argument = $arguments[$position] ?? null;
-        if (!$argument instanceof ArgumentExpression || $argument->name instanceof Token) {
-            return null;
-        }
-
-        return $argument->expression instanceof StringLiteral
-            ? $argument->expression->getStringContentsText()
-            : null;
-    }
-
-    /** The argument passed by $name, else the unnamed one at $position */
-    private function argumentNode(
-        Attribute $attribute,
-        string $name,
-        int $position,
-        string $source,
-    ): ?ArgumentExpression {
-        if (!$attribute->argumentExpressionList instanceof DelimitedList) {
-            return null;
-        }
-        $arguments = iterator_to_array($attribute->argumentExpressionList->getElements(), false);
-        foreach ($arguments as $argument) {
-            if (
-                $argument instanceof ArgumentExpression
-                && $argument->name instanceof Token
-                && $argument->name->getText($source) === $name
-            ) {
-                return $argument;
-            }
-        }
-        $argument = $arguments[$position] ?? null;
-
-        return $argument instanceof ArgumentExpression && !$argument->name instanceof Token ? $argument : null;
-    }
-
     /** Source text on one line, cut on a character boundary so that it stays valid UTF-8 */
     private function expressionText(Node $expression): string
     {
@@ -549,27 +501,6 @@ final class ResourceFactsQuery
         return preg_match('/^.{0,' . self::MAX_EXPRESSION_LENGTH . '}/su', $text, $match) === 1
             ? rtrim($match[0]) . '…'
             : '';
-    }
-
-    private function hasArgument(Attribute $attribute, string $name, int $position, string $source): bool
-    {
-        if (!$attribute->argumentExpressionList instanceof DelimitedList) {
-            return false;
-        }
-        $arguments = iterator_to_array($attribute->argumentExpressionList->getElements(), false);
-        foreach ($arguments as $argument) {
-            if (
-                $argument instanceof ArgumentExpression
-                && $argument->name instanceof Token
-                && $argument->name->getText($source) === $name
-            ) {
-                return true;
-            }
-        }
-
-        $argument = $arguments[$position] ?? null;
-
-        return $argument instanceof ArgumentExpression && !$argument->name instanceof Token;
     }
 
     private function targetUri(string $target, ResourceUri $source): ?ResourceUri

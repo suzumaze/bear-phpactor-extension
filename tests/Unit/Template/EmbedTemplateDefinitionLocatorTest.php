@@ -27,6 +27,8 @@ final class EmbedTemplateDefinitionLocatorTest extends TestCase
 {
     private string $projectRoot;
 
+    private ?string $temporaryRoot = null;
+
     protected function setUp(): void
     {
         $projectRoot = realpath(__DIR__ . '/../../Fixture/Template/basic');
@@ -34,6 +36,12 @@ final class EmbedTemplateDefinitionLocatorTest extends TestCase
         $this->projectRoot = $projectRoot;
     }
 
+    protected function tearDown(): void
+    {
+        if ($this->temporaryRoot !== null) {
+            $this->removeTree($this->temporaryRoot);
+        }
+    }
     public function testTwigEmbedVariableJumpsToEmbeddedTwigTemplate(): void
     {
         $location = $this->requestDefinition(
@@ -128,6 +136,51 @@ final class EmbedTemplateDefinitionLocatorTest extends TestCase
         self::assertSame($this->uri('var/templates/Page/User.html.twig'), $twig->uri);
         self::assertInstanceOf(LspLocation::class, $qiq);
         self::assertSame($this->uri('var/qiq/template/App/User.php'), $qiq->uri);
+    }
+
+    public function testPositionalEmbedArgumentsJumpInBothAttributeLayouts(): void
+    {
+        $this->useProject([
+            'src/Resource/App/Dashboard.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace TemplateFixture\Resource\App;
+
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\ResourceObject;
+
+final class Dashboard extends ResourceObject
+{
+    private const BASE = 'app://self';
+
+    #[Embed('user', 'app://self/user')]
+    #[Embed('relativeUser', '/user')]
+    #[Embed('mixedUser', src: 'app://self/user')]
+    #[Embed(['rel' => 'arrayUser', 'src' => 'app://self/user'])]
+    #[Embed([], 'legacyUser', 'app://self/user')]
+    #[Embed('dynamicUser', self::BASE . '/user')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+            'src/Resource/App/User.php' => "<?php\n\nnamespace TemplateFixture\\Resource\\App;\n\n"
+                . "final class User extends \\BEAR\\Resource\\ResourceObject\n{\n}\n",
+            'var/templates/App/Dashboard.html.twig' => "{{ user }}\n{{ relativeUser }}\n{{ mixedUser }}\n"
+                . "{{ arrayUser }}\n{{ legacyUser }}\n{{ dynamicUser }}\n",
+            'var/templates/App/User.html.twig' => "<p>{{ name }}</p>\n",
+        ]);
+
+        foreach (['user', 'relativeUser', 'mixedUser', 'arrayUser', 'legacyUser'] as $relation) {
+            $location = $this->requestDefinition('var/templates/App/Dashboard.html.twig', 'twig', $relation);
+
+            self::assertInstanceOf(LspLocation::class, $location, $relation);
+            self::assertSame($this->uri('var/templates/App/User.html.twig'), $location->uri, $relation);
+        }
+        self::assertNull($this->requestDefinition('var/templates/App/Dashboard.html.twig', 'twig', 'dynamicUser'));
     }
 
     public function testReturnsNothingOutsideSupportedTwigReference(): void
@@ -229,6 +282,37 @@ final class EmbedTemplateDefinitionLocatorTest extends TestCase
 
         self::assertNull($twig);
         self::assertNull($qiq);
+    }
+
+    /** @param array<string,string> $files relative path => contents */
+    private function useProject(array $files): void
+    {
+        $root = sys_get_temp_dir() . '/bear-embed-locator-' . bin2hex(random_bytes(8));
+        $files['composer.json'] = '{"autoload":{"psr-4":{"TemplateFixture\\\\":"src/"}}}';
+        foreach ($files as $relativePath => $contents) {
+            $path = $root . '/' . $relativePath;
+            self::assertTrue(is_dir(dirname($path)) || mkdir(dirname($path), 0777, true));
+            self::assertNotFalse(file_put_contents($path, $contents));
+        }
+        $realRoot = realpath($root);
+        self::assertNotFalse($realRoot);
+        $this->temporaryRoot = $realRoot;
+        $this->projectRoot = $realRoot;
+    }
+
+    private function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            unlink($path);
+
+            return;
+        }
+        foreach (scandir($path) ?: [] as $entry) {
+            if ($entry !== '.' && $entry !== '..') {
+                $this->removeTree($path . '/' . $entry);
+            }
+        }
+        rmdir($path);
     }
 
     private function requestDefinition(

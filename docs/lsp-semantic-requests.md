@@ -655,9 +655,27 @@ relations. `relationsIn` contains the bounded incoming relation set with `availa
 the server does not claim that a URI-only relation belongs to one physical candidate.
 Dynamic target expressions and invalid resource URIs are not guessed.
 
+`Link` and `Embed` arguments are read by name and by position. BEAR.Resource 1.36 removed the
+leading `array $values` parameter of both attributes, so the same positional call means
+different things before and after it. Without running PHP the installed version is unknown, so
+each attribute is read as one layout, decided from its syntax alone. When the first unnamed
+argument is an array literal, a `values:` argument is named, or an `Embed` has three unnamed
+arguments, it is read as the layout before 1.36: `rel`, `src` or `href`, and `method` are the
+unnamed arguments 1, 2 and 3, and a string key of the `$values` array (`rel`, `src`, `href`,
+`method`) wins over them. Every other attribute is read as the 1.36+ layout, where they are the
+unnamed arguments 0, 1 and 2, so a class constant or other expression as the first argument is
+read as 1.36+. Named arguments are read in both layouts. If the `$values` array cannot be read
+completely (a spread, a key that is not a literal, or `values:` that is not an array literal),
+the arguments it might supply are reported as unresolved instead of guessed.
+
 Resource attribute facts are deliberately allowlisted. The current set is `Alps`,
-`Cacheable`, `CacheableResponse`, `DonutCache`, `HttpCache`, `Purge`, `Refresh`,
-`Embed`, `JsonSchema`, and `Link`, matched by fully qualified class name. Class-level
+`Cacheable`, `CacheableResponse`, `DependsOn`, `DonutCache`, `HttpCache`, `NoHttpCache`,
+`Purge`, `Refresh`, `RefreshCache`, `Embed`, `JsonSchema`, and `Link`, matched by fully
+qualified class name. These are declarations as written, not a statement that they take
+effect: a `Purge` on a method that is not a write method, or a `DependsOn` on a class, is
+reported like any other but has no effect in BEAR.QueryRepository 1.21. Which cache entries a
+write invalidates is not decided here; ask `qr-graph impact --json` of
+`bear/query-repository-graph` for that. Class-level
 attributes and attributes on public Resource `on*` methods are returned with target,
 method name, FQN, saved-file byte range, and source-order arguments. Static strings,
 numbers, booleans, and `null` are typed explicitly; a `null` literal arrives as

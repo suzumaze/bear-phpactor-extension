@@ -14,6 +14,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   JSON line per disagreement and a summary with per-axis counts, what each count is a count of, the written
   arguments that could not be compared and the axes nobody exercised. No dependency on `qr-graph` is added; the
   tests use a hand-written dump.
+- `#[Link]` and `#[Embed]` are read for both BEAR.Resource layouts. BEAR.Resource 1.36 removed the
+  leading `array $values` parameter, so `#[Embed('author', 'app://self/author')]` put the URI into
+  `rel` and reported `src` as missing. The layout is now decided per attribute from its syntax: a
+  first unnamed argument that is an array literal, a `values:` argument, or an Embed with three
+  unnamed arguments is read as before 1.36 (`rel`, `src`/`href` and `method` are arguments 1, 2
+  and 3, and string keys of the array win), and everything else, including a class constant as the
+  first argument, as 1.36+ (arguments 0, 1 and 2). Named arguments work in both. A `$values` array
+  that cannot be read completely makes the arguments it might supply `unresolved` instead of
+  guessed. The definition jump from an embedded template variable (`{{ author }}`) to the
+  embedded template reads positional `#[Embed]` arguments too; it only read named ones before.
+- `bear/resource/attributes` and `bear/resource/attributeIndex` also return `NoHttpCache` and
+  `RefreshCache`, which BEAR.QueryRepository has had since 2018 and 2021 but the allowlist missed,
+  and `DependsOn` (1.20), matched by fully qualified class name. They are declarations as written:
+  a `#[Purge]` on a method that is not a write method or a `#[DependsOn]` on a class is reported
+  but has no effect in 1.21. Which cache entries a write invalidates is left to
+  `qr-graph impact --json` of `bear/query-repository-graph`.
 
 ## [0.3.14] - 2026-12-03
 

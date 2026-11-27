@@ -315,6 +315,180 @@ PHP,
         );
     }
 
+    public function testExtractsRelationsFromBear136PositionalAttributeArguments(): void
+    {
+        $facts = $this->describeWithMethodAttributes(<<<'PHP'
+#[Embed('author', 'app://self/author')]
+    #[Link('next', '/next-page', 'post')]
+    #[Link('self', '/same-page')]
+    #[Link('mixed', href: '/mixed-page')]
+    #[Link('dynamicMethod', '/dynamic-method', SOME_METHOD)]
+PHP);
+
+        self::assertSame(
+            [
+                ['embed', 'author', 'app://self/author', 'onGet'],
+                ['link', 'dynamicMethod', 'app://self/dynamic-method', null],
+                ['link', 'mixed', 'app://self/mixed-page', 'onGet'],
+                ['link', 'next', 'app://self/next-page', 'onPost'],
+                ['link', 'self', 'app://self/same-page', 'onGet'],
+            ],
+            $this->relationRows($facts, ['author', 'dynamicMethod', 'mixed', 'next', 'self']),
+        );
+        self::assertSame([], $facts->unresolvedRelations);
+    }
+
+    public function testExtractsRelationsFromValuesArrayLiteralAndNamedValues(): void
+    {
+        $facts = $this->describeWithMethodAttributes(<<<'PHP'
+#[Embed(['rel' => 'arrayEmbed', 'src' => 'app://self/array-embed'])]
+    #[Link(['rel' => 'arrayLink', 'href' => '/array-link', 'method' => 'put'])]
+    #[Link(['method' => 'delete'], 'arrayWins', '/array-wins', 'post')]
+    #[Embed(values: [], rel: 'namedValuesEmbed', src: 'app://self/named-values-embed')]
+    #[Link(values: ['rel' => 'namedValuesLink'], href: '/named-values-link')]
+PHP);
+
+        self::assertSame(
+            [
+                ['embed', 'arrayEmbed', 'app://self/array-embed', 'onGet'],
+                ['link', 'arrayLink', 'app://self/array-link', 'onPut'],
+                ['link', 'arrayWins', 'app://self/array-wins', 'onDelete'],
+                ['embed', 'namedValuesEmbed', 'app://self/named-values-embed', 'onGet'],
+                ['link', 'namedValuesLink', 'app://self/named-values-link', 'onGet'],
+            ],
+            $this->relationRows(
+                $facts,
+                ['arrayEmbed', 'arrayLink', 'arrayWins', 'namedValuesEmbed', 'namedValuesLink'],
+            ),
+        );
+        self::assertSame([], $facts->unresolvedRelations);
+    }
+
+    public function testReadsAConstantFirstArgumentAsTheBear136Layout(): void
+    {
+        $facts = $this->describeWithMethodAttributes(<<<'PHP'
+#[Embed(self::REL, 'app://self/constant-embed')]
+    #[Link(self::REL, '/constant-link', 'patch')]
+PHP);
+
+        // The rel is not a literal, so it stays empty; the target still comes from the 1.36 position.
+        self::assertSame(
+            [
+                ['embed', '', 'app://self/constant-embed', 'onGet'],
+                ['link', '', 'app://self/constant-link', 'onPatch'],
+            ],
+            $this->relationRows($facts, ['']),
+        );
+        self::assertSame([], $facts->unresolvedRelations);
+    }
+
+    public function testKeepsUnresolvedRelationsFromBear136PositionsAndValuesArrayEntries(): void
+    {
+        $facts = $this->describeWithMethodAttributes(<<<'PHP'
+#[Embed('positionalConstant', self::BASE . '/widget')]
+    #[Embed('positionalMissing')]
+    #[Link('positionalInvalid', 'not a uri')]
+    #[Embed(['src' => self::BASE . '/array-widget'], 'arrayConstant')]
+    #[Link(['href' => '/array-link', 'method' => SOME_METHOD], 'arrayMethod')]
+    #[Embed([...self::DEFAULTS], 'hiddenKeys', 'app://self/hidden-keys')]
+PHP);
+
+        self::assertSame(
+            [
+                ['embed', 'positionalConstant', 'src', 'not_literal', "self::BASE . '/widget'"],
+                ['embed', 'positionalMissing', 'src', 'missing', null],
+                ['link', 'positionalInvalid', 'href', 'invalid_uri', "'not a uri'"],
+                ['embed', 'arrayConstant', 'src', 'not_literal', "self::BASE . '/array-widget'"],
+                ['embed', '', 'src', 'not_literal', '[...self::DEFAULTS]'],
+            ],
+            array_map(
+                static fn ($relation): array => [
+                    $relation->kind,
+                    $relation->rel,
+                    $relation->argument,
+                    $relation->reason,
+                    $relation->expression,
+                ],
+                $facts->unresolvedRelations,
+            ),
+        );
+        // A method that the array gives as a constant is present but unknown, not a default onGet.
+        self::assertSame(
+            [['link', 'arrayMethod', 'app://self/array-link', null]],
+            $this->relationRows($facts, ['arrayMethod']),
+        );
+    }
+
+    public function testDescribesDependsOnRefreshCacheAndNoHttpCacheAttributes(): void
+    {
+        $file = $this->workspace . '/src/Resource/App/Dashboard.php';
+        $source = (string) file_get_contents($file);
+        $source = str_replace(
+            'use BEAR\RepositoryModule\Annotation\Cacheable;',
+            "use BEAR\\RepositoryModule\\Annotation\\Cacheable;\n"
+            . "use BEAR\\RepositoryModule\\Annotation\\DependsOn;\n"
+            . "use BEAR\\RepositoryModule\\Annotation\\NoHttpCache;\n"
+            . 'use BEAR\\RepositoryModule\\Annotation\\RefreshCache;',
+            $source,
+        );
+        $source = str_replace(
+            'final class Dashboard',
+            "#[NoHttpCache]\nfinal class Dashboard",
+            $source,
+        );
+        $source = str_replace(
+            "#[Refresh(uri: 'app://self/dashboard')]",
+            <<<'PHP'
+#[DependsOn('app://self/author', 'authorKey')]
+    #[DependsOn(uri: 'app://self/tag', key: null)]
+    #[RefreshCache]
+PHP,
+            $source,
+        );
+        self::assertNotFalse(file_put_contents($file, $source));
+
+        $result = (new ResourceFactsQuery())->describeInWorkspace($this->workspace(), 'app://self/dashboard');
+
+        self::assertSame(SemanticStatus::Ok, $result->status);
+        self::assertInstanceOf(ResourceFacts::class, $result->value);
+        $facts = [];
+        foreach ($result->value->attributes as $attribute) {
+            if (in_array($attribute->name, ['DependsOn', 'NoHttpCache', 'RefreshCache'], true)) {
+                $facts[] = [
+                    $attribute->name,
+                    $attribute->target,
+                    $attribute->methodName,
+                    $attribute->fqn,
+                    array_map(
+                        static fn ($argument): array => [$argument->name, $argument->valueType, $argument->value],
+                        $attribute->arguments,
+                    ),
+                ];
+            }
+        }
+        self::assertSame(
+            [
+                ['NoHttpCache', 'class', null, 'BEAR\\RepositoryModule\\Annotation\\NoHttpCache', []],
+                [
+                    'DependsOn',
+                    'method',
+                    'onGet',
+                    'BEAR\\RepositoryModule\\Annotation\\DependsOn',
+                    [[null, 'string', 'app://self/author'], [null, 'string', 'authorKey']],
+                ],
+                [
+                    'DependsOn',
+                    'method',
+                    'onGet',
+                    'BEAR\\RepositoryModule\\Annotation\\DependsOn',
+                    [['uri', 'string', 'app://self/tag'], ['key', 'null', null]],
+                ],
+                ['RefreshCache', 'method', 'onGet', 'BEAR\\RepositoryModule\\Annotation\\RefreshCache', []],
+            ],
+            $facts,
+        );
+    }
+
     public function testKeepsRelationsWhoseTargetCannotBeReadAsUnresolved(): void
     {
         $file = $this->workspace . '/src/Resource/App/Dashboard.php';
@@ -479,6 +653,39 @@ PHP,
         $query->describeResolutionInWorkspace($workspace, $resolution('two'));
 
         self::assertSame(4, $parser->parseCount);
+    }
+
+    /** Replaces the Refresh attribute of Dashboard::onGet with $attributes and describes the resource */
+    private function describeWithMethodAttributes(string $attributes): ResourceFacts
+    {
+        $file = $this->workspace . '/src/Resource/App/Dashboard.php';
+        $source = (string) file_get_contents($file);
+        $source = str_replace("#[Refresh(uri: 'app://self/dashboard')]", $attributes, $source);
+        self::assertNotFalse(file_put_contents($file, $source));
+
+        $result = (new ResourceFactsQuery())->describeInWorkspace($this->workspace(), 'app://self/dashboard');
+
+        self::assertSame(SemanticStatus::Ok, $result->status);
+        self::assertInstanceOf(ResourceFacts::class, $result->value);
+
+        return $result->value;
+    }
+
+    /**
+     * @param list<string> $rels
+     * @return list<array{string,string,string,?string}> kind, rel, target URI and target method, sorted by rel
+     */
+    private function relationRows(ResourceFacts $facts, array $rels): array
+    {
+        $rows = [];
+        foreach ($facts->outgoingRelations as $relation) {
+            if (in_array($relation->rel, $rels, true)) {
+                $rows[] = [$relation->kind, $relation->rel, $relation->targetUri->uri(), $relation->targetMethod];
+            }
+        }
+        usort($rows, static fn (array $a, array $b): int => [$a[1], $a[0]] <=> [$b[1], $b[0]]);
+
+        return $rows;
     }
 
     private function workspace(): WorkspaceContext
