@@ -7,6 +7,7 @@ namespace Suzumaze\BearPhpactor\Resource\LanguageServer;
 use Amp\Promise;
 use Suzumaze\BearPhpactor\Resource\Model\Project;
 use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
+use Suzumaze\BearPhpactor\Util\ResourceUriPrefixLiteral;
 use Suzumaze\BearPhpactor\Resource\ReferenceFinder\ResourceDefinitionLocator;
 use Suzumaze\BearPhpactor\Template\TemplateDefinitionLocator;
 use Microsoft\PhpParser\Node\StringLiteral;
@@ -154,6 +155,10 @@ final class ResourceUriDocumentLinkHandler implements Handler, CanRegisterCapabi
         $ranges = [];
         foreach ($this->parser->parseSourceFile($text)->getDescendantNodes() as $node) {
             if (!$node instanceof StringLiteral) {
+                continue;
+            }
+
+            if (ResourceUriPrefixLiteral::is($node)) {
                 continue;
             }
 

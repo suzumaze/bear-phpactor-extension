@@ -49,7 +49,8 @@ final class ResourceUriDocumentLinkHandlerTest extends TestCase
 
             // 範囲がURI全体であること。'app' や 'user' のような断片ではない。
             // ホストは self とは限らない (ImportApp の app://tags/ など)。
-            self::assertMatchesRegularExpression('#^(app|page)://[a-z0-9_-]+/\S+$#', $text);
+            // page://self/ のようなルートも Index へのリンクになる。
+            self::assertMatchesRegularExpression('#^(app|page)://[a-z0-9_-]+/\S*$#', $text);
             self::assertNotNull($link->target);
         }
     }

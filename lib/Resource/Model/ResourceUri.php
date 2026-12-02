@@ -40,9 +40,11 @@ final class ResourceUri
         //   app://self/auth#id                                      (フラグメント)
         //   app://self/report/metrics/device/button-click{?pjCode}&internalFlag=0
         //     (テンプレートが末尾ではなく途中にあり、後ろに & が続く)
-        $value = (string) preg_replace('/[{?#].*$/s', '', $value);
+        $cut = strcspn($value, '{?#');
+        $tail = substr($value, $cut);
+        $value = substr($value, 0, $cut);
 
-        if (!preg_match('#^(?<scheme>[a-z]+)://(?<host>[^/]+)(?:/(?<path>.*))?$#', $value, $m)) {
+        if (!preg_match('#^(?<scheme>[a-z]+)://(?<host>[^/]+)(?:/(?<path>.*))?\z#', $value, $m)) {
             return null;
         }
 
@@ -51,6 +53,16 @@ final class ResourceUri
         }
 
         $path = $m['path'] ?? '';
+
+        // BEAR.Resource の AppAdapter と同じく、末尾が / のパスは index を補う。
+        // page://self/ → Page\Index、page://self/blog/ → Page\Blog\Index
+        // （スラッシュの無い app://self はパスが空なので、従来どおりリソースではない）
+        // ただし切り落とした先がパスに展開されるテンプレート ({id}、{/id}、PHPの "{$name}")
+        // なら、/ の後ろにはまだパスが続く。index は補わない。
+        if (isset($m['path']) && str_ends_with('/' . $path, '/') && !self::expandsIntoPath($tail)) {
+            $path .= 'index';
+        }
+
         $segments = array_values(array_filter(explode('/', $path), static fn (string $v): bool => $v !== ''));
 
         if ($segments === []) {
@@ -58,6 +70,14 @@ final class ResourceUri
         }
 
         return new self($m['scheme'], $m['host'], implode('/', $segments));
+    }
+
+    /**
+     * URIテンプレート (RFC 6570) のうち、? & # で始まる式だけがパスの外に展開される。
+     */
+    private static function expandsIntoPath(string $tail): bool
+    {
+        return str_starts_with($tail, '{') && !in_array(substr($tail, 1, 1), ['?', '&', '#'], true);
     }
 
     public function scheme(): string
