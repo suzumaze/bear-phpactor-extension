@@ -99,11 +99,65 @@ final class ResourceUriTest extends TestCase
         self::assertSame('report/metrics/device/button-click', $uri->path());
     }
 
+    /**
+     * BEAR.Resource の AppAdapter は末尾が / のパスに index を補う。
+     * BeMart のストーリーURIは page://self/#link=… の形で始まる。
+     */
+    public function testReadsRootAsIndex(): void
+    {
+        $uri = ResourceUri::fromString('page://self/');
+
+        self::assertNotNull($uri);
+        self::assertSame('index', $uri->path());
+        self::assertSame('Page\Index', $uri->classPath());
+        self::assertSame('page://self/index', $uri->uri());
+    }
+
+    public function testReadsRootWithFragmentAndTemplateAsIndex(): void
+    {
+        self::assertSame('index', ResourceUri::fromString('page://self/#link=self:goCart')?->path());
+        self::assertSame('index', ResourceUri::fromString('app://self/{?id}')?->path());
+        self::assertSame('index', ResourceUri::fromString('app://self/?id=1')?->path());
+    }
+
+    public function testReadsTrailingSlashAsNestedIndex(): void
+    {
+        $uri = ResourceUri::fromString('page://self/blog/');
+
+        self::assertNotNull($uri);
+        self::assertSame('blog/index', $uri->path());
+        self::assertSame('Page\Blog\Index', $uri->classPath());
+    }
+
+    /**
+     * パスに展開されるテンプレートの手前の / は、まだパスが続く印。index は補わない。
+     * PHPの変数展開 "app://self/{$name}" も同じ形になる。
+     */
+    public function testDoesNotReadPathTemplateAsIndex(): void
+    {
+        self::assertNull(ResourceUri::fromString('app://self/{$name}'));
+        self::assertNull(ResourceUri::fromString('app://self/{id}'));
+        self::assertSame('blog', ResourceUri::fromString('app://self/blog/{id}')?->path());
+        self::assertSame('blog', ResourceUri::fromString('app://self/blog/{/id}')?->path());
+        self::assertSame('blog/index', ResourceUri::fromString('page://self/blog/{?id}')?->path());
+        self::assertSame('index', ResourceUri::fromString('app://self/{&a}')?->path());
+        self::assertSame('index', ResourceUri::fromString('app://self/{#a}')?->path());
+    }
+
+    public function testRejectsUriEndingWithNewline(): void
+    {
+        self::assertNull(ResourceUri::fromString("app://self/\n"));
+        self::assertNull(ResourceUri::fromString("app://self/user\n"));
+    }
+
     public function testRejectsNonResourceUri(): void
     {
         self::assertNull(ResourceUri::fromString('query://self/user'));
-        self::assertNull(ResourceUri::fromString('app://self/'));
+        self::assertNull(ResourceUri::fromString('query://self/'));
         self::assertNull(ResourceUri::fromString('app://self'));
+        self::assertNull(ResourceUri::fromString('app://self{?id}'));
+        self::assertNull(ResourceUri::fromString('app://self?a=b'));
+        self::assertNull(ResourceUri::fromString('app://self#x'));
         self::assertNull(ResourceUri::fromString('not-a-uri'));
         self::assertNull(ResourceUri::fromString(''));
     }

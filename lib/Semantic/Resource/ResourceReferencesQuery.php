@@ -8,6 +8,7 @@ use Microsoft\PhpParser\Node\StringLiteral;
 use Microsoft\PhpParser\Parser;
 use Phpactor\TextDocument\TextDocumentBuilder;
 use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
+use Suzumaze\BearPhpactor\Util\ResourceUriPrefixLiteral;
 use Suzumaze\BearPhpactor\Router\RouteReferenceAtOffset;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticResult;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticStatus;
@@ -163,6 +164,9 @@ final class ResourceReferencesQuery
                 }
                 $opening = substr($source->contents, $node->getStartPosition(), 1);
                 if ($opening !== "'" && $opening !== '"') {
+                    continue;
+                }
+                if (ResourceUriPrefixLiteral::is($node)) {
                     continue;
                 }
 

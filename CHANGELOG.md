@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- A resource URI whose path ends with `/` is read as the `Index` resource there, as BEAR.Resource
+  does: `page://self/` is `Page\Index` and `page://self/blog/` is `Page\Blog\Index`. Before, a root
+  URI such as `page://self/` was not read as a resource at all, so jumps, links, references and
+  `#[Link(href: 'page://self/')]` relations to it were missing, and `page://self/blog/` was read as
+  `Page\Blog`. `app://self` without the slash is still not a resource URI. A slash followed by a
+  template that expands into the path, such as `app://self/blog/{id}` or PHP's
+  `"app://self/{$name}"`, still means the path goes on, so no `index` is added there. A literal that
+  ends with `/` and is joined to more text, as in `'page://self/' . $name`, is only the first half
+  of a URI: references and document links skip it.
+
 ## [0.3.13] - 2026-11-10
 
 - `#[Link]` and `#[Embed]` whose target is not a literal URI, such as `src: self::BASE . '/item'`,
