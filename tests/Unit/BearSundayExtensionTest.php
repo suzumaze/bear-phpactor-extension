@@ -33,6 +33,7 @@ use Suzumaze\BearPhpactor\Semantic\Resource\ResourceDescriptionQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceReferencesQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFactsQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChainQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceIncomingRelationsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryIndex;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryQuery;
@@ -219,6 +220,16 @@ final class BearSundayExtensionTest extends TestCase
         self::assertInstanceOf(
             ResourceIncomingRelationsQuery::class,
             $container->get('bear_sunday.semantic.resource_incoming_relations_query'),
+        );
+    }
+
+    public function testRegistersTransportIndependentResourceLinkChainQuery(): void
+    {
+        $container = PhpactorContainer::fromExtensions([BearSundayExtension::class]);
+
+        self::assertInstanceOf(
+            ResourceLinkChainQuery::class,
+            $container->get('bear_sunday.semantic.resource_link_chain_query'),
         );
     }
 

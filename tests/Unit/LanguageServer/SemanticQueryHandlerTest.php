@@ -463,6 +463,51 @@ final class SemanticQueryHandlerTest extends TestCase
         self::assertSame('semantic_invalid_input', $invalid['error']['code']);
     }
 
+    public function testFollowsALinkChainAndSeparatesAnInvalidFragmentFromQueryFailures(): void
+    {
+        $handler = new SemanticQueryHandler($this->fixture('Links'));
+
+        $response = wait($handler->followResourceLinks('page://self/#link=self:goContact,self:doSubmit'));
+        self::assertSame('ok', $response['status']);
+        self::assertSame('ok', $response['data']['status']);
+        self::assertSame('page://self/index', $response['data']['root']['uri']);
+        self::assertSame(['default', 'declared'], array_keys($response['data']['walks']));
+        self::assertSame(
+            'page://self/contact/complete',
+            $response['data']['walks']['declared']['end']['candidates'][0]['uri'],
+        );
+        self::assertSame(1, $response['data']['divergesAt']);
+        self::assertSame(
+            ['self', 'self'],
+            array_column($response['data']['links'], 'type'),
+        );
+        self::assertSame(
+            ['derived', 'file', 'file', 'file'],
+            array_column($response['provenance'], 'source'),
+        );
+        self::assertStringNotContainsString($this->fixture('Links'), json_encode($response, JSON_THROW_ON_ERROR));
+
+        // A fragment LinkType would reject is reported on the request, not as a hop.
+        $invalid = wait($handler->followResourceLinks('page://self/#link=self:goContact,'));
+        self::assertSame('ok', $invalid['status']);
+        self::assertSame('invalid_fragment', $invalid['data']['status']);
+        self::assertSame('', $invalid['data']['segment']);
+        self::assertNotSame('', $invalid['data']['message']);
+        self::assertNull($invalid['data']['walks']);
+
+        self::assertSame(
+            'not_found',
+            wait($handler->followResourceLinks('page://self/nope#link=self:goX'))['status'],
+        );
+        self::assertSame(
+            'invalid_input',
+            wait($handler->followResourceLinks('page://self/#link=self:goContact', null, 'get', 'static'))['status'],
+        );
+
+        $declared = wait($handler->followResourceLinks('page://self/#link=self:goContact', null, 'get', 'declared'));
+        self::assertSame(['declared'], array_keys($declared['data']['walks']));
+    }
+
     public function testResourceDescriptionIncludesConventionSchema(): void
     {
         $response = wait((new SemanticQueryHandler($this->fixture('Body/basic')))->describeResource(
@@ -696,6 +741,7 @@ final class SemanticQueryHandlerTest extends TestCase
             'bear/resource/attributeIndex' => 'indexResourceAttributes',
             'bear/resource/incomingRelations' => 'findIncomingResourceRelations',
             'bear/resource/references' => 'findResourceReferences',
+            'bear/resource/followLinks' => 'followResourceLinks',
             'bear/contract/compare' => 'compareContract',
             'bear/route/resolve' => 'resolveRoute',
             'bear/sql/resolve' => 'resolveSql',

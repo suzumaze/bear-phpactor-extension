@@ -185,6 +185,17 @@
             "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
             "successDataKeys": ["resource", "references", "total", "truncated"]
         },
+        "bear/resource/followLinks": {
+            "handler": "followResourceLinks",
+            "parameters": [
+                {"name": "uri", "type": "string", "required": true},
+                {"name": "contextPath", "type": "string|null", "required": false, "default": null},
+                {"name": "method", "type": "string", "required": false, "default": "get"},
+                {"name": "linker", "type": "string|null", "required": false, "default": null}
+            ],
+            "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
+            "successDataKeys": ["uri", "status", "root", "links", "walks", "divergesAt"]
+        },
         "bear/contract/compare": {
             "handler": "compareContract",
             "parameters": [

@@ -1,0 +1,11 @@
+{
+    "name": "acme/links-fixture",
+    "description": "Fixture project for following #link= URI chains statically",
+    "type": "project",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "Acme\\Links\\": "src/"
+        }
+    }
+}

@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- New request `bear/resource/followLinks`: given a `#link=` URI such as
+  `page://self/#link=self:goContactForm,self:doSubmitContact{?form*}`, it follows the chain without
+  running the application and says, for each hop, which `#[Link]` is used (file and line), where the
+  request lands, where the next rel is read from, and where it would break: `missing_rel` with the
+  rels the method declares, `no_method`, `unresolved_href`, `needs_runtime`. Both BEAR.Resource's
+  default linker (every link is a GET) and BEAR.DevTools' `DeclaredMethodLinker` (each link uses the
+  method its `#[Link]` declares and a 303, or a 201 with a Location, is followed once with GET) are
+  walked in one call, with `divergesAt` where they part; `linker` returns only one. The URI is read
+  as the URI template that source code writes (`{?form*}` in a link, `{?code}` before the fragment);
+  a fragment `LinkType` would reject is reported as `invalid_fragment` on the request, not as a hop.
+  The `#[Link]` of an inherited `on*` method is read from the parent class that declares it. The
+  Location a method writes is read from a literal, a concatenation, `sprintf` or the branches of a
+  ternary, through helper methods it calls; a call that receives `$this` or the code is `opaque` and
+  never guessed. `bear/project/info` lists the capability `resourceLinkChain`.
+  The walk says "certain" only when it read every write that could decide the redirect. The code and
+  the Location are paired across the helpers a method calls (a code set in one function and a Location in
+  another is a conditional exit), a whole `$this->headers = [...]`, `LOCATION` constants and header names
+  in any case are read, and a header write it cannot read leaves the hop open. A redirect that is not on
+  every path (after an early `return` or `throw`, in `try`, `if`, a loop, `switch` or a ternary) keeps the
+  resource that answered as a candidate next to the Location target, and `conditionalBecause` says why.
+  New hop statuses: `redirect_without_location` (a 303 with no Location anywhere, which makes the
+  runtime throw `LinkException`) and `redirects_again` (the Location target redirects again). A relative
+  `/path` href is `unresolved_href` with `reason: relative_href` under the default linker (the runtime
+  throws `UriException`) and is resolved against `page://self` under the declared one
+  (`link.contextSchemeAssumed`). `crawl` links no longer decide where the next rel is read, and when no
+  candidate declares the rel the next hop is `missing_rel` among all candidates instead of reading the
+  first. A method that a trait may replace, or whose docblock has an `@Link` annotation, is
+  `needs_runtime` (`traitsNotRead`, `annotationsNotRead`) instead of `missing_rel`. A `#[Link]` without
+  `rel` has rel `''`, and the `#[Link(['rel' => ...])]` form is read. A link query of more than 1000
+  variables is `invalid_input`.
 - A resource URI whose path ends with `/` is read as the `Index` resource there, as BEAR.Resource
   does: `page://self/` is `Page\Index` and `page://self/blog/` is `Page\Blog\Index`. Before, a root
   URI such as `page://self/` was not read as a resource at all, so jumps, links, references and

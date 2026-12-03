@@ -48,6 +48,8 @@ use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFacts;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFactsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceIncomingRelations;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceIncomingRelationsQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChain;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChainQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventory;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceQuery;
@@ -126,6 +128,7 @@ final class SemanticQueryHandler implements Handler
         private AppContextListQuery $appContextListQuery = new AppContextListQuery(),
         /** inferred body value types in `bear/resource/describe`; left out when null */
         private ?ResourceBodyTypeResolver $bodyTypeResolver = null,
+        private ResourceLinkChainQuery $resourceLinkChainQuery = new ResourceLinkChainQuery(),
     ) {
         $this->workspace = WorkspaceContext::fromRoot($workspaceRoot);
         $this->resourceFactsQuery = $resourceFactsQuery;
@@ -149,6 +152,7 @@ final class SemanticQueryHandler implements Handler
             'bear/resource/attributeIndex' => 'indexResourceAttributes',
             'bear/resource/incomingRelations' => 'findIncomingResourceRelations',
             'bear/resource/references' => 'findResourceReferences',
+            'bear/resource/followLinks' => 'followResourceLinks',
             'bear/contract/compare' => 'compareContract',
             'bear/route/resolve' => 'resolveRoute',
             'bear/sql/resolve' => 'resolveSql',
@@ -428,6 +432,34 @@ final class SemanticQueryHandler implements Handler
                 ),
                 'total' => $references->total,
                 'truncated' => $references->truncated,
+            ],
+        ));
+    }
+
+    /**
+     * Follows a `#link=` URI chain statically: which #[Link] each hop uses, where it lands and where it breaks.
+     *
+     * @param string $method HTTP method of the root request
+     * @param string|null $linker `default`, `declared`, or null for both walks
+     * @return Promise<array<string,mixed>>
+     */
+    public function followResourceLinks(
+        string $uri,
+        ?string $contextPath = null,
+        string $method = 'get',
+        ?string $linker = null,
+    ): Promise {
+        return new Success($this->query(
+            fn (WorkspaceContext $workspace): SemanticResult =>
+                $this->resourceLinkChainQuery->followInWorkspace($workspace, $uri, $contextPath, $method, $linker),
+            static fn (ResourceLinkChain $chain): array => [
+                'uri' => $chain->uri,
+                'status' => $chain->status,
+                ...($chain->message === null ? [] : ['message' => $chain->message, 'segment' => $chain->segment]),
+                'root' => $chain->root,
+                'links' => $chain->links,
+                'walks' => $chain->walks,
+                'divergesAt' => $chain->divergesAt,
             ],
         ));
     }
