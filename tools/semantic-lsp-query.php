@@ -30,6 +30,7 @@ const METHODS = [
     'bear/resource/attributeIndex',
     'bear/resource/incomingRelations',
     'bear/resource/references',
+    'bear/resource/followLinks',
     'bear/contract/compare',
     'bear/route/resolve',
     'bear/sql/resolve',

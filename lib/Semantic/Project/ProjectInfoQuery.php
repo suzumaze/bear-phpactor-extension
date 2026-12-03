@@ -141,6 +141,7 @@ final class ProjectInfoQuery
             'diBindingLookup',
             'aopApplications',
             'attributeCatalog',
+            'resourceLinkChain',
         ];
     }
 

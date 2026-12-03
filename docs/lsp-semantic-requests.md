@@ -497,6 +497,7 @@ load module PHP, construct a DI container, or execute the application.
 | `bear/resource/attributeIndex` | `{scheme?, prefix?, limit?, offset?}` | `{items, total, offset, truncated, argumentPolicy}` |
 | `bear/resource/incomingRelations` | `{uri, contextPath?, limit?}` | `{resource, available, items, total, truncated, unresolved, unresolvedTotal, unresolvedTruncated}` |
 | `bear/resource/references` | `{uri, contextPath?, limit?}` | `{resource, references, total, truncated}` |
+| `bear/resource/followLinks` | `{uri, contextPath?, method?, linker?}` | `{uri, status, message?, segment?, root, links, walks, divergesAt}` |
 | `bear/contract/compare` | `{uri, method?, schemaKind?, descriptorId?, contextPath?, applicationContext?}` | `{resource, method, schemaKind, surfaces, comparison}` |
 | `bear/route/resolve` | `{route, contextPath?}` | `{route, resource}` |
 | `bear/sql/resolve` | `{queryId, contextPath?}` | `{queryId, path}` |
@@ -755,6 +756,115 @@ Every surface independently reports `status`, `subject`, and sorted `names`. The
 contains the compared sources, intersection, names exclusive to one surface, and a
 lossless per-name presence list. These are saved-file observations only. A matching
 name is not evidence that types, constraints, or meanings match.
+
+`bear/resource/followLinks` follows a `#link=` URI chain, as BEAR.Resource's `LinkType` reads it,
+without running the application: which `#[Link]` each hop uses, where it lands, and where it would
+break (`LinkRelException`, a target without the method, a Location that is not a path). `uri` is
+`page://self/#link=self:goContactForm,self:doSubmitContact{?form*}`. `method` (default `get`, any
+of get, post, put, patch, delete, head, options; otherwise `invalid_input`) is the root request's
+method. `linker` is `default`, `declared`, or omitted for both; any other value is `invalid_input`.
+
+The fragment must match `LinkType`'s grammar as a whole: `link=L(,L)*` with
+`L = (self|new|crawl):rel[?query]`, and a crawl link takes no query. The URI is read as the
+URI template (RFC 6570) that source code and tests write before it is expanded: a `{?a,b*}` or
+`{&a}` expression in a link's query position is accepted and its variable names become that link's
+`templateQuery` (commas split links only outside braces), and a template before the fragment
+(`page://self/product{?code}#link=...`) stays in the root URI. A literal query is parsed with
+`parse_str` into `query`. A fragment that does not fit (`#link=`, `self:`, a trailing comma, a crawl
+with a query, an unknown type) is not a hop failure: the request answers
+`status: "ok"` with `data.status: "invalid_fragment"`, the `message` and the offending `segment`, and
+no walk. A root that is not a resource, or is not found, uses the usual envelope status
+(`invalid_input`, `not_found`, `ambiguous` with one candidate per root).
+
+`walks.default` follows `BEAR\Resource\Linker`: every link is requested with GET; the next rel is
+read from the `#[Link]` of `on{M}`, where `M` is the root method for the first link and `get`
+after any `self` hop; `new` and `crawl` keep the current resource. `walks.declared` follows
+`BEAR\Dev\DeclaredMethodLinker`, the linker a BeMart story test uses: each link is requested with the
+method its `#[Link(method:)]` declares, and after every request, the root's included, a 303, or a 201
+with a `Location`, is answered by the resource its Location path names, requested once with GET, and the
+next rel is read from that `onGet`. `divergesAt` is the first hop where the two walks read the next rel
+from a different place or reach a different status (`-1` when the root request already differs, `null`
+when they agree); a different request method alone does not count.
+
+Each walk is `{root, hops, end}`. A hop has `index` (0-based), `type`, `rel`, `query`, `templateQuery`,
+`from {uri, method, file, declaredIn}` (the resource and `on*` method the rel is read from, the file
+of the resource class and the file of the class that declares the method, which differ for an
+inherited method; parent classes are read through the project's PSR-4 roots),
+`link {rel, file, line, href, method, hrefVariables, contextSchemeAssumed?}` (the `#[Link]` used;
+`href` as written; `hrefVariables[].source` is `query` and `templateQuery` for names the link
+supplies, and `body` for names filled from the response body at run time, which is not checked; every
+`file` is a workspace-relative path), `request {uri, method}`, `to {uri, file}`, `exits`, `next`,
+`nextCandidates`, `inferred`, `status` and, for a non-`ok` status, `detail` and sometimes `reason`.
+`exits` (declared walk only) describes the response of the request: `candidates[]` of
+`{via: location|stay, uri, expression, file, line}` (an unreadable Location has `uri: null` and a
+`reason`; `conditional` with `conditionalBecause`, `codeUnknown` and `redirectsAgain` are present when
+true), `opaque[]` of `{call, file, line, paths?}` and `errorCodes[]` of `{code, expression, file, line}`.
+
+`#[Link]` attributes are read as written: named or positional arguments, a missing `rel` is `''` (the
+runtime default), and the old `#[Link(['rel' => ..., 'href' => ...])]` form reads the array keys. A
+docblock `@Link` annotation is not read by the attribute linkers and not by this request either, so a
+method whose docblock has one never answers `missing_rel` (`needs_runtime` with `annotationsNotRead`).
+A relative href (`/path`) is answered differently by the two linkers: `BEAR\Resource\Linker` throws
+`UriException`, reported as `unresolved_href` with `reason: relative_href` (the walk stops); the
+declared linker prepends the `#[ContextScheme]`, assumed to be `page://self` and reported as
+`link.contextSchemeAssumed`. The method a request reads is found through the class and its parents;
+when a class between the resource and the declaring class uses a trait, a trait method may replace it, so
+the hop is `needs_runtime` with `traitsNotRead: true`.
+
+What the exits reader reads. It scans the method and the methods it calls as `$this->name()`, `self::`,
+`static::` or `parent::` (depth 4, in the class and its parents) for `$this->code = ...` and for the
+`Location` header: `$this->headers['Location']` in any letter case, a header name that is a class
+constant named `LOCATION`, and `$this->headers = ['Location' => ...]`. The code and the Location are
+paired across the whole scan, not per function. A Location is read from a string literal, a `.`
+concatenation up to the first literal that holds a `?`, or `sprintf` with a literal format whose `?`
+comes before the first `%`; the branches of a ternary count one exit each; anything else (a variable,
+`$this->safeReturnTo($x)`, a path cut by a placeholder) is unresolved and keeps its expression. A write to
+the headers it cannot read (a header name that is not a literal or a `LOCATION` constant, an array that is
+not a literal, `+=`, `unset`, a reference) is reported as an unresolved exit with the reason
+`unreadable_header_write`. A call that receives `$this`, `$this->code` or `$this->headers` and cannot be
+read is `opaque`, and so is a call to a helper that a trait may replace; the string paths among its
+arguments are listed as `paths` and appear in `nextCandidates` as `via: opaque_path`, never as a decision.
+
+An exit is certain only when the code (303 or 201 as a literal or a `Code` constant) and the Location are
+top-level statements of the same function, the function is the method or a helper the method calls as a
+top-level statement, no earlier top-level statement of the method or of the callers can `return`, `throw`
+or `exit`, neither is inside `if`, `switch`, a loop, `try`, `catch`, a ternary, `&&`, `||`, `??` or a
+closure, and nothing else in the scan writes the code or the Location. Anything else is conditional, with
+`conditionalBecause`: `branch`, `try`, `closure`, `earlier_exit`, `split_writes` (the code and the
+Location are written in different functions, so the pairing cannot be read; the next rel is then never
+guessed from the candidates), `other_writes` (the scan writes the code or the Location elsewhere too) or
+`unreadable_code`. When the exits are
+not certain, `stay` (the resource that answered) is a candidate too, next to the Location targets. A
+Location whose target's GET may redirect again is flagged `redirectsAgain` (`mayRedirectAgain` on the
+candidate) and leaves the answer open, because the runtime throws `LinkException` for a second redirect.
+
+Choosing where the next rel is read. With one candidate and nothing left open, it is that candidate. With
+several and a following `self` or `new` link (`crawl` links are skipped: they add to the body and read
+from the same place), a single candidate that declares that rel is chosen and the hop is marked
+`inferred: "next_rel"`; this assumes the chain is meant to succeed, and the runtime can still take the other
+candidate. When no candidate declares the rel and every candidate is resolved, the next hop is
+`missing_rel` among all of them (`from` is the first candidate, `fromCandidates` lists each with its
+`declaredRels`); the first candidate is never taken as if it were the answer. With unresolved, opaque or
+unreadable exits, or a candidate that cannot be read, the hop is `needs_runtime`. On the last link every
+candidate is the end. `end` is `{status: ok|ambiguous|stopped, stoppedAt, reason, candidates, unresolved,
+opaque}`: `ok` is exactly one candidate that nothing leaves open.
+
+Hop `status` is `ok`; `missing_rel` (with `declaredRels`; the first `#[Link]` with the rel wins);
+`unresolved_href` (the href is not a string literal, is empty, has a template in its path, is relative under
+the default linker, or does not resolve to exactly one resource class; `reason` is `not_literal`, `no_href`,
+`template_in_path` or `relative_href`); `no_method` (the target has no `on*` method for the request, such as
+a POST-only resource under the default linker, which turns every link into a GET);
+`redirect_without_location` (the response is certainly 303 and no Location is ever written: the declared
+linker throws `LinkException`); `redirects_again` (every Location target answers its GET with another
+redirect that is certain: `LinkException`); `not_followed` (a `crawl` link: the matching
+`#[Link(crawl:)]` are listed as `matchingLinks`, nothing is walked, a crawl with no match does nothing at
+run time); `needs_runtime` (the answer depends on the run, or a method may come from a trait that is not
+read: `traitsNotRead: true` / `parentNotRead: true`, or from a docblock annotation:
+`annotationsNotRead: true`); and `not_reached` (after a stop). A 303 whose Location may be missing, but not
+on every path, is an unresolved exit with the reason `redirect_without_location`, not a stop. `errorCodes`
+lists the literal 4xx/5xx codes a method may assign; at run time the chain stops at the first response
+with a code of 400 or more, which a static walk cannot know. A link query of more than 1000
+`&`-separated variables is `invalid_input` (`parse_str` would warn and truncate it).
 
 `bear/resource/references` is the identifier-based counterpart for clients that have
 a Resource URI but no open text document or LSP position. When a position is available,

@@ -41,6 +41,7 @@ use Suzumaze\BearPhpactor\Semantic\Resource\ResourceDescriptionQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceReferencesQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFactsQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChainQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceIncomingRelationsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryIndex;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryQuery;
@@ -155,6 +156,13 @@ final class BearSundayExtension implements Extension
                     $container->get('bear_sunday.semantic.resource_facts_query'),
                     $container->get('bear_sunday.semantic.resource_inventory_index'),
                 );
+            },
+        );
+
+        $container->register(
+            'bear_sunday.semantic.resource_link_chain_query',
+            function (Container $container): ResourceLinkChainQuery {
+                return new ResourceLinkChainQuery($container->get('bear_sunday.semantic.resource_query'));
             },
         );
 
@@ -346,6 +354,7 @@ final class BearSundayExtension implements Extension
                     bodyTypeResolver: new WorseReflectionBodyTypeResolver(
                         $container->get(WorseReflectionExtension::SERVICE_REFLECTOR),
                     ),
+                    resourceLinkChainQuery: $container->get('bear_sunday.semantic.resource_link_chain_query'),
                 );
             },
             [LanguageServerExtension::TAG_METHOD_HANDLER => []],

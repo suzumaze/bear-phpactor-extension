@@ -173,6 +173,7 @@ shutdown・cancellation middleware より前に実行される。そのため前
 - `bear/resource/attributeIndex`
 - `bear/resource/incomingRelations`
 - `bear/resource/references`
+- `bear/resource/followLinks`
 - `bear/contract/compare`
 - `bear/route/resolve`
 - `bear/sql/resolve`

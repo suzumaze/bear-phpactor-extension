@@ -903,6 +903,23 @@ PHP;
                 $incoming['result']['data']['items'][0]['sourcePath'] ?? null,
             );
 
+            $followed = $client->request('bear/resource/followLinks', [
+                'uri' => 'app://self/article#link=self:author',
+                'contextPath' => 'src/Client.php',
+                'linker' => 'declared',
+            ], 20.0);
+            self::assertArrayNotHasKey('error', $followed, $client->stderr());
+            self::assertSame('ok', $followed['result']['status'] ?? null);
+            self::assertSame('ok', $followed['result']['data']['status'] ?? null);
+            self::assertSame(
+                'app://self/user',
+                $followed['result']['data']['walks']['declared']['hops'][0]['to']['uri'] ?? null,
+            );
+            self::assertSame(
+                'src/Resource/App/Article.php',
+                $followed['result']['data']['walks']['declared']['hops'][0]['link']['file'] ?? null,
+            );
+
             $invalidSemantic = $client->request('bear/resource/resolve', [
                 'uri' => 'app://self/user',
                 'contextPath' => '../outside.php',

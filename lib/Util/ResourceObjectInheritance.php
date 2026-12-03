@@ -100,8 +100,11 @@ final class ResourceObjectInheritance
 
     /**
      * 完全修飾名を psr-4 対応表でファイルパスに変換する。解決できなければ null。
+     *
+     * リンクをたどる問い合わせ (Semantic\Resource\Link) が、継承元のクラスのファイルを
+     * 探すために使う。
      */
-    private function fileForFqn(string $fqn): ?string
+    public function fileForFqn(string $fqn): ?string
     {
         // PSR-4 は最も深く一致するプレフィックスを採る。
         $bestPrefix = null;
