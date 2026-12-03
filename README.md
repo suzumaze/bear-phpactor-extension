@@ -327,5 +327,49 @@ the human-readable conventions documented here, not a replacement for those conv
 - `tools/latency.php`: measure cold and warm definition latency.
 - `tools/verify-invariants.php`: check end-to-end LSP invariants mechanically.
 - `tools/verify-kata-conventions.php`: measure convention-based Schema reach in BEAR.Kata.
+- `tools/qr-graph-parity.php`: compare the extension's output with `qr-graph dump` (see below).
 
 These tools require an explicit target application and are not run by the normal unit-test suite.
+
+### Checking the extension against `qr-graph`
+
+[`qr-graph`](https://github.com/bearsunday/BEAR.QueryRepositoryGraph) reads the same source declarations as
+this extension (`#[Cacheable]`, `#[Embed]`, `#[Refresh]`, `#[Purge]`, ...) and prints them as a cache graph.
+Where both report the same fact they must agree, so a disagreement means one of them misreads the code.
+
+```bash
+cd /path/to/bear-app && vendor/bin/qr-graph dump > dump.jsonl       # meta.version 7
+php tools/qr-graph-parity.php /path/to/bear-app /path/to/dump.jsonl
+```
+
+One JSON line per finding (`axis`, `uri`, `side` = `dump_only` / `extension_only` / `differs`, `dump`,
+`extension`, `source`), then a `summary` line. Exit code 0 means no finding, 1 findings, 2 a dump that cannot be
+used (any `meta.version` but 7). The check does not depend on `qr-graph`; its unit tests use a hand-written dump.
+It has been verified on a public application and on a private application.
+
+What each count in the summary is a count of is in its `axisNotes`; the ones that are easy to misread:
+
+- `node` joins the two sides on the class `bear/resource/resolve` gives a URI, not on its spelling (qr-graph
+  writes `blog-posting` where the extension lists `blogPosting`); the pairs that differ are printed. `nodeRoundTrip`
+  checks that every URI the extension lists resolves back to the class it was listed for.
+- `cacheable` is the presence of `#[Cacheable]` on both sides. `cacheableArguments` compares the arguments written
+  by name against the dump field of the same name; an argument that cannot be compared (positional, not a
+  literal, no dump field) is counted and listed under `cacheableArguments.notCompared`, and is never an
+  agreement.
+- `refresh`, `purge` and `dependsOn` are compared on the written `uri` argument (by name, a full URI): the
+  extension does not resolve them. `embed` and `collection` compare the target the extension resolved. A
+  positional, non-literal or path-only argument is not comparable and is counted in
+  `writtenArgumentsNotComparable`; the check holds no constructor positions and no rule for qualifying a path.
+- `methods` lists only what qr-graph would list: a method that declares something it reads there (`#[Refresh]`
+  and `#[Purge]` on a write method only, `#[DependsOn]` on `onGet` only), and every write method of a class that
+  has an `onGet`. Any other method of the extension is `unobservable`, not a disagreement. The extension reads
+  the methods a class declares itself; qr-graph reflects inherited ones, so an inherited `onGet` is a finding.
+- `notExercised` lists the axes neither side has a single declaration of, and `notCompared` the dump fields the
+  extension does not report (`layout`, and `dependsOn` until the extension reads `#[DependsOn]`), with their
+  count in the dump.
+
+The extension side is read through the requests an MCP client calls: `bear/resource/list` and
+`bear/resource/attributes`. The method list and the Link/Embed relations the extension resolved are not in the
+attributes response; they come from the facts query the handler is built on (one parse, shared). Only
+`bear/resource/describe` serialises them, and it also composes the application's DI contexts on every call
+(about a second per resource on a small application, over ten on a large one).

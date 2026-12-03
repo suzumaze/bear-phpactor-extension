@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Suzumaze\BearPhpactor\Tools\QrGraphParity;
+
+use ReflectionClassConstant;
+use Suzumaze\BearPhpactor\LanguageServer\SemanticQueryHandler;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFacts;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFactsQuery;
+use Suzumaze\BearPhpactor\Semantic\Result\SemanticStatus;
+use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
+
+use function Amp\Promise\wait;
+
+/**
+ * Reads what the extension reports about every resource of an application, through the requests an MCP client
+ * calls: the resource list (`bear/resource/list`) and, for each resource, the attributes with their written
+ * arguments exactly as `bear/resource/attributes` serialises them (SemanticQueryHandler::describeResourceAttributes).
+ * Nothing here reads the application's source itself.
+ *
+ * Two things are not in the attributes response and come from the facts query the handler is built on, the same
+ * ResourceFactsQuery and the same parse (it is shared with the handler, so the second read is a cache hit): the
+ * method list, and the Link/Embed relations the extension resolved or could not (`relationsOut`). Those two are
+ * only serialised by `bear/resource/describe`, which also resolves templates and schemas and so composes the
+ * application's DI contexts on every call: about a second per resource on a small application and over ten on a
+ * large one, for nothing the check compares.
+ *
+ * Shape of the result (what ExtensionProjection reads):
+ *
+ *   supportedAttributes  the attribute names the extension reports at all
+ *   resources[]          uri, fqn, path, methods[], attributes[], relations[], unresolved[]
+ *   duplicates[]         a class the list names under a second URI: uri, of
+ *   errors[]             a resource a request failed for: uri, stage, status
+ *
+ * @phpstan-type AttributeFacts array{target:string,method:?string,name:string,fqn:string,
+ *     arguments:list<array{name:?string,type:string,value:mixed}>,byteRange:array{start:int,end:int},line:int}
+ * @phpstan-type RelationFacts array{kind:string,rel:string,method:string,targetUri:?string,byteOffset:int,line:int}
+ * @phpstan-type UnresolvedFacts array{kind:string,rel:string,method:string,argument:string,reason:string,
+ *     byteOffset:int,line:int}
+ * @phpstan-type ResourceEntry array{uri:string,fqn:string,path:?string,methods:list<string>,
+ *     attributes:list<AttributeFacts>,relations:list<RelationFacts>,unresolved:list<UnresolvedFacts>}
+ */
+final class ExtensionFactsCollector
+{
+    private const SCHEMES = ['app', 'page'];
+    private const PAGE = 200;
+
+    /** @var (callable(int,int):void)|null */
+    private $progress;
+    private readonly ResourceFactsQuery $facts;
+
+    /**
+     * @param (callable(int,int):void)|null $progress called with (done, total) after each resource
+     * @param ResourceFactsQuery|null $facts the query the handler was built with, so both read one parse
+     */
+    public function __construct(
+        private readonly SemanticQueryHandler $handler,
+        private readonly string $appRoot,
+        ?callable $progress = null,
+        ?ResourceFactsQuery $facts = null,
+    ) {
+        $this->progress = $progress;
+        $this->facts = $facts ?? new ResourceFactsQuery();
+    }
+
+    /**
+     * @return array{supportedAttributes:list<string>,resources:list<ResourceEntry>,
+     *     duplicates:list<array{uri:string,of:string}>,
+     *     errors:list<array{uri:string,stage:string,status:string}>}
+     */
+    public function collect(): array
+    {
+        $errors = [];
+        $duplicates = [];
+        $listed = $this->listed($errors, $duplicates);
+        $workspace = WorkspaceContext::fromRoot($this->appRoot)->value;
+
+        $resources = [];
+        $total = count($listed);
+        $done = 0;
+        foreach ($listed as $item) {
+            if ($workspace === null) {
+                $errors[] = ['uri' => $item['uri'], 'stage' => 'workspace', 'status' => 'unavailable'];
+            } else {
+                $resource = $this->resource($workspace, $item, $errors);
+                if ($resource !== null) {
+                    $resources[] = $resource;
+                }
+            }
+            if ($this->progress !== null) {
+                ($this->progress)(++$done, $total);
+            }
+        }
+
+        return [
+            'supportedAttributes' => self::supportedAttributes(),
+            'resources' => $resources,
+            'duplicates' => $duplicates,
+            'errors' => $errors,
+        ];
+    }
+
+    /**
+     * The attribute names the extension reports, from its own list: an attribute it does not report cannot be
+     * compared, and must not be mistaken for one the application does not declare.
+     *
+     * @return list<string>
+     */
+    public static function supportedAttributes(): array
+    {
+        $names = (new ReflectionClassConstant(ResourceFactsQuery::class, 'SUPPORTED_ATTRIBUTES'))->getValue();
+
+        return is_array($names) ? array_values(array_map('strval', $names)) : [];
+    }
+
+    /**
+     * @param list<array{uri:string,stage:string,status:string}> $errors
+     * @param list<array{uri:string,of:string}> $duplicates
+     * @return list<array{uri:string,fqn:string,path:?string}>
+     */
+    private function listed(array &$errors, array &$duplicates): array
+    {
+        $listed = [];
+        $seen = [];
+        foreach (self::SCHEMES as $scheme) {
+            for ($offset = 0;; $offset += self::PAGE) {
+                $page = wait($this->handler->listResources($scheme, '', self::PAGE, $offset));
+                if (($page['status'] ?? null) !== 'ok') {
+                    $status = (string) ($page['status'] ?? '');
+                    $errors[] = ['uri' => $scheme . '://', 'stage' => 'list', 'status' => $status];
+                    break;
+                }
+                foreach ($page['data']['resources'] ?? [] as $item) {
+                    $fqn = (string) $item['fqn'];
+                    if (isset($seen[$fqn])) {
+                        $duplicates[] = ['uri' => (string) $item['uri'], 'of' => $seen[$fqn]];
+                        continue;
+                    }
+                    $seen[$fqn] = (string) $item['uri'];
+                    $listed[] = ['uri' => (string) $item['uri'], 'fqn' => $fqn, 'path' => $item['path'] ?? null];
+                }
+                if (($page['data']['truncated'] ?? false) !== true) {
+                    break;
+                }
+            }
+        }
+
+        return $listed;
+    }
+
+    /**
+     * @param array{uri:string,fqn:string,path:?string} $item
+     * @param list<array{uri:string,stage:string,status:string}> $errors
+     * @return ResourceEntry|null
+     */
+    private function resource(WorkspaceContext $workspace, array $item, array &$errors): ?array
+    {
+        $uri = $item['uri'];
+        $described = wait($this->handler->describeResourceAttributes($uri));
+        if (($described['status'] ?? null) !== 'ok') {
+            $errors[] = ['uri' => $uri, 'stage' => 'attributes', 'status' => (string) ($described['status'] ?? '')];
+
+            return null;
+        }
+        $result = $this->facts->describeInWorkspace($workspace, $uri);
+        $facts = $result->value;
+        if ($result->status !== SemanticStatus::Ok || !$facts instanceof ResourceFacts) {
+            $errors[] = ['uri' => $uri, 'stage' => 'facts', 'status' => $result->status->value];
+
+            return null;
+        }
+        $source = $this->source($item['path']);
+
+        return [
+            'uri' => $uri,
+            'fqn' => $item['fqn'],
+            'path' => $item['path'],
+            'methods' => array_map(static fn ($method): string => $method->name, $facts->methods),
+            'attributes' => array_map(
+                fn (array $attribute): array => $attribute + [
+                    'line' => $this->line($source, (int) $attribute['byteRange']['start']),
+                ],
+                $described['data']['attributes'],
+            ),
+            'relations' => array_map(
+                static fn ($relation): array => [
+                    'kind' => $relation->kind,
+                    'rel' => $relation->rel,
+                    'method' => $relation->sourceMethod,
+                    'targetUri' => $relation->targetUri->uri(),
+                    'byteOffset' => $relation->byteOffset,
+                    'line' => $relation->line,
+                ],
+                $facts->outgoingRelations,
+            ),
+            'unresolved' => array_map(
+                static fn ($relation): array => [
+                    'kind' => $relation->kind,
+                    'rel' => $relation->rel,
+                    'method' => $relation->sourceMethod,
+                    'argument' => $relation->argument,
+                    'reason' => $relation->reason,
+                    'byteOffset' => $relation->byteOffset,
+                    'line' => $relation->line,
+                ],
+                $facts->unresolvedRelations,
+            ),
+        ];
+    }
+
+    private function source(?string $path): string
+    {
+        if ($path === null) {
+            return '';
+        }
+        $text = @file_get_contents(rtrim($this->appRoot, '/') . '/' . $path);
+
+        return $text === false ? '' : $text;
+    }
+
+    /** 1-based line of a byte offset; 0 when the file could not be read */
+    private function line(string $source, int $byteOffset): int
+    {
+        return $source === '' ? 0 : substr_count($source, "\n", 0, $byteOffset) + 1;
+    }
+}
