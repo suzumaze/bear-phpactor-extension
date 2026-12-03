@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.14] - 2026-12-03
+
 - New request `bear/resource/followLinks`: given a `#link=` URI such as
   `page://self/#link=self:goContactForm,self:doSubmitContact{?form*}`, it follows the chain without
   running the application and says, for each hop, which `#[Link]` is used (file and line), where the
