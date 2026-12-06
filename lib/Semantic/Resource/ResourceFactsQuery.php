@@ -17,6 +17,9 @@ use Microsoft\PhpParser\Parser;
 use Microsoft\PhpParser\Token;
 use Microsoft\PhpParser\TokenKind;
 use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ChainClass;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChain;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChainReader;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticResult;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticStatus;
 use Suzumaze\BearPhpactor\Semantic\Result\Provenance;
@@ -24,6 +27,7 @@ use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
 use Suzumaze\BearPhpactor\Util\BearRelationAttributeArguments;
 use Suzumaze\BearPhpactor\Util\PhpClassDeclaration;
 use Suzumaze\BearPhpactor\Util\PhpAttributeName;
+use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
 
 /**
  * Reads statically knowable facts from one resolved Resource class.
@@ -55,7 +59,16 @@ final class ResourceFactsQuery
     private const LINK_FQN = 'BEAR\Resource\Annotation\Link';
 
     /**
-     * @var array<string,array{fingerprint:string,result:SemanticResult<ResourceFacts|null>}>
+     * A result stays valid while the Resource file, every other file it was built from (parents, traits, the
+     * project's composer.json) and the answer to "does this parent name resolve to a file" are unchanged.
+     *
+     * @var array<string,array{
+     *     fingerprint:string,
+     *     dependencies:array<string,string>,
+     *     unresolved:list<string>,
+     *     inheritance:ResourceObjectInheritance|null,
+     *     result:SemanticResult<ResourceFacts|null>
+     * }>
      */
     private array $cache = [];
 
@@ -128,13 +141,10 @@ final class ResourceFactsQuery
             return SemanticResult::parseError();
         }
 
-        clearstatcache(true, $path->value->absolute);
-        $modified = filemtime($path->value->absolute);
-        $fingerprint = hash('sha256', $source) . ':' . ($modified === false ? 'unknown' : (string) $modified)
-            . ':' . strlen($source);
+        $fingerprint = $this->fingerprint($path->value->absolute, $source);
         $cacheKey = $workspace->root() . "\0" . $path->value->absolute . "\0"
             . $resource->uri->uri() . "\0" . $resource->fqn;
-        if (isset($this->cache[$cacheKey]) && $this->cache[$cacheKey]['fingerprint'] === $fingerprint) {
+        if (isset($this->cache[$cacheKey]) && $this->isFresh($this->cache[$cacheKey], $fingerprint)) {
             $this->touchCache($cacheKey);
 
             return $this->cache[$cacheKey]['result'];
@@ -143,29 +153,41 @@ final class ResourceFactsQuery
         $class = PhpClassDeclaration::findInSource($source, $path->value->absolute, $this->parser);
         if (!$class instanceof ClassDeclaration) {
             $result = SemanticResult::parseError();
-            $this->cacheResult($cacheKey, $fingerprint, $result);
+            $this->cacheResult($cacheKey, $fingerprint, [], [], null, $result);
 
             return $result;
         }
 
+        // Every parent up to BEAR\Resource\ResourceObject is read, because PHP calls the method a parent declares
+        // when the Resource does not redeclare it. A fresh reader per read: its file cache never expires.
+        $project = $workspace->project($path->value->relative)->value;
+        $reader = new ResourceClassChainReader($workspace, $project, $this->parser);
+        $chain = $reader->startChain(
+            $resource->fqn,
+            $path->value->absolute,
+            $path->value->relative,
+            $source,
+            $class,
+        );
+
         $methods = [];
         $relations = [];
         $unresolvedRelations = [];
-        $relative = $path->value->relative;
-        $attributes = $this->attributeFacts($class, 'class', null, $source, $relative, $resource->fqn);
-        foreach ($class->classMembers->getChildNodes() as $member) {
-            if (!$member instanceof MethodDeclaration || !$this->isResourceMethod($member)) {
-                continue;
-            }
-
+        // Attributes of the class itself only: PHP reflection does not return a parent's class attributes.
+        $attributes = $this->attributeFacts($class, 'class', null, $source, $path->value->relative, $resource->fqn);
+        foreach ($chain->resourceMethods() as $declared) {
+            $declaring = $declared->class;
+            $member = $declared->node;
             $methodUnresolved = [];
+            // The relations belong to the Resource (its URI is the source and the base of a path-only target) but
+            // are written in the declaring class's file.
             $methodRelations = $this->relations(
                 $member,
                 $member->getName(),
                 $resource,
-                $source,
-                $resource->file,
-                $resource->fqn,
+                $declaring->source,
+                $declaring->file,
+                $declaring->fqn,
                 $methodUnresolved,
             );
             array_push($unresolvedRelations, ...$methodUnresolved);
@@ -179,18 +201,25 @@ final class ResourceFactsQuery
             $method = new ResourceMethodFact(
                 $member->getName(),
                 $this->parameters($member),
-                $this->responseShapeExtractor->extract($member, $source),
+                $this->responseShapeExtractor->extract($member, $declaring->source),
                 $embedRels === [] ? [] : array_map(
                     static fn (array $replacement): array => [...$replacement, 'rels' => $embedRels],
-                    $this->responseShapeExtractor->bodyReplacements($member, $source),
+                    $this->responseShapeExtractor->bodyReplacements($member, $declaring->source),
                 ),
-                $resource->fqn,
-                $relative,
+                $declaring->fqn,
+                $declaring->relative,
             );
             $methods[] = $method;
             array_push(
                 $attributes,
-                ...$this->attributeFacts($member, 'method', $method->name, $source, $relative, $resource->fqn),
+                ...$this->attributeFacts(
+                    $member,
+                    'method',
+                    $method->name,
+                    $declaring->source,
+                    $declaring->relative,
+                    $declaring->fqn,
+                ),
             );
             array_push($relations, ...$methodRelations);
         }
@@ -244,21 +273,112 @@ final class ResourceFactsQuery
                 $outgoingReferences,
                 $this->declaredBodyReader->read($class, $source),
                 $unresolvedRelations,
+                $this->methodsIncomplete($chain, $reader),
             ),
-            [Provenance::savedFile($path->value->relative)],
+            array_map(Provenance::savedFile(...), $reader->files()),
         );
-        $this->cacheResult($cacheKey, $fingerprint, $result);
+        $dependencies = $reader->dependencies();
+        if ($project !== null) {
+            $dependencies[] = $project->root() . '/composer.json';
+        }
+        $this->cacheResult(
+            $cacheKey,
+            $fingerprint,
+            array_values(array_diff($dependencies, [$path->value->absolute])),
+            $reader->unresolvedNames(),
+            $reader->inheritance(),
+            $result,
+        );
 
         return $result;
     }
 
-    /** @param SemanticResult<ResourceFacts|null> $result */
-    private function cacheResult(string $key, string $fingerprint, SemanticResult $result): void
+    /**
+     * @return array{reason:string,name:string}|null
+     */
+    private function methodsIncomplete(ResourceClassChain $chain, ResourceClassChainReader $reader): ?array
     {
+        foreach ($chain->classes as $class) {
+            $problem = $reader->traitProblem($class);
+            if ($problem !== null) {
+                return $problem;
+            }
+        }
+
+        return $chain->missingParent === null ? null : ['reason' => 'parent_not_read', 'name' => $chain->missingParent];
+    }
+
+    /** `sha256:mtime:size` of a file's contents as read, or of the file on disk when no contents are given */
+    private function fingerprint(string $absolute, ?string $contents = null): ?string
+    {
+        clearstatcache(true, $absolute);
+        $contents ??= @file_get_contents($absolute, false, null, 0, self::MAX_PHP_BYTES + 1);
+        if ($contents === false) {
+            return null;
+        }
+        $modified = filemtime($absolute);
+
+        return hash('sha256', $contents) . ':' . ($modified === false ? 'unknown' : (string) $modified)
+            . ':' . strlen($contents);
+    }
+
+    /**
+     * @param array{
+     *     fingerprint:string,
+     *     dependencies:array<string,string>,
+     *     unresolved:list<string>,
+     *     inheritance:ResourceObjectInheritance|null,
+     *     result:SemanticResult<ResourceFacts|null>
+     * } $entry
+     */
+    private function isFresh(array $entry, string $fingerprint): bool
+    {
+        if ($entry['fingerprint'] !== $fingerprint) {
+            return false;
+        }
+        foreach ($entry['dependencies'] as $file => $recorded) {
+            if (($this->fingerprint($file) ?? '') !== $recorded) {
+                return false;
+            }
+        }
+        // A parent or trait that did not resolve to a file may do so now.
+        foreach ($entry['unresolved'] as $name) {
+            if ($entry['inheritance']?->fileForFqn($name) !== null) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param list<string> $dependencies absolute paths of the other files the result was built from
+     * @param list<string> $unresolved names that did not resolve to a file
+     * @param SemanticResult<ResourceFacts|null> $result
+     */
+    private function cacheResult(
+        string $key,
+        string $fingerprint,
+        array $dependencies,
+        array $unresolved,
+        ?ResourceObjectInheritance $inheritance,
+        SemanticResult $result,
+    ): void {
         if ($this->maxCacheEntries < 1) {
             return;
         }
-        $this->cache[$key] = ['fingerprint' => $fingerprint, 'result' => $result];
+        $recorded = [];
+        foreach ($dependencies as $file) {
+            // A dependency that cannot be read now is recorded as absent, and so is fresh only while it stays so.
+            $recorded[$file] = $this->fingerprint($file) ?? '';
+        }
+        $this->cache[$key] = [
+            'fingerprint' => $fingerprint,
+            'dependencies' => $recorded,
+            'unresolved' => $unresolved,
+            'inheritance' => $inheritance,
+            'result' => $result,
+        ];
         $this->touchCache($key);
         while (count($this->cacheOrder) > $this->maxCacheEntries) {
             $oldest = array_shift($this->cacheOrder);
@@ -276,22 +396,6 @@ final class ResourceFactsQuery
             $this->cacheOrder = array_values($this->cacheOrder);
         }
         $this->cacheOrder[] = $key;
-    }
-
-    private function isResourceMethod(MethodDeclaration $method): bool
-    {
-        $name = $method->getName();
-        if (
-            strlen($name) < 3
-            || !str_starts_with($name, 'on')
-            || $name[2] < 'A'
-            || $name[2] > 'Z'
-        ) {
-            return false;
-        }
-
-        return !$method->hasModifier(TokenKind::PrivateKeyword)
-            && !$method->hasModifier(TokenKind::ProtectedKeyword);
     }
 
     /** @return list<ResourceParameterFact> */

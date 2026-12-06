@@ -72,8 +72,22 @@ final class ExtensionFactsCollectorTest extends TestCase
         self::assertSame('BEAR\\Resource\\Annotation\\Embed', $embed['fqn']);
         self::assertSame(15, $embed['line']);
         self::assertSame('src/Resource/App/BlogPosting.php', $byUri['app://self/blogPosting']['path']);
-        // a class that declares nothing of its own has no methods here: the extension reads own-class methods
-        self::assertSame([], $byUri['app://self/sale']['methods']);
+        // a class that declares nothing of its own has its parent's methods, declared in the parent's file
+        $sale = $byUri['app://self/sale'];
+        self::assertSame(['onGet', 'onPut'], $sale['methods']);
+        self::assertSame(['stock', 'list'], array_column($sale['relations'], 'rel'));
+        self::assertSame(['src/Resource/App/Product.php'], array_values(array_unique(array_column(
+            $sale['relations'],
+            'file',
+        ))));
+        self::assertSame(
+            ['src/Resource/App/Product.php'],
+            array_values(array_unique(array_column($sale['attributes'], 'file'))),
+        );
+        self::assertSame(
+            ['Acme\\Parity\\Resource\\App\\Product'],
+            array_values(array_unique(array_column($sale['attributes'], 'declaringClass'))),
+        );
     }
 
     public function testTheAttributesAreWhatTheHandlerSerialises(): void

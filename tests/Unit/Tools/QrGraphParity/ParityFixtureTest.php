@@ -19,15 +19,17 @@ final class ParityFixtureTest extends TestCase
         $axes = $report['summary']['axes'];
         self::assertSame(['compared' => 9, 'agree' => 9, 'diff' => 0], $axes['node']);
         self::assertSame(['compared' => 9, 'agree' => 9, 'diff' => 0], $axes['nodeRoundTrip']);
-        // 7 methods the dump lists; the 5 more the extension finds declare nothing qr-graph lists them by
-        self::assertSame(['compared' => 7, 'agree' => 7, 'diff' => 0, 'unobservable' => 5], $axes['methods']);
+        // 9 methods the dump lists (two of them Sale's, inherited from Product); the 5 more the extension finds
+        // declare nothing qr-graph lists them by
+        self::assertSame(['compared' => 9, 'agree' => 9, 'diff' => 0, 'unobservable' => 5], $axes['methods']);
         self::assertSame(3, $axes['cacheable']['agree']);
         self::assertSame(2, $axes['cacheableArguments']['agree']);
         self::assertSame(2, $axes['cacheableResponse']['agree']);
         self::assertSame(1, $axes['donutCache']['agree']);
         self::assertSame(1, $axes['httpCache']['agree']);
-        self::assertSame(3, $axes['embed']['agree']);
-        self::assertSame(1, $axes['refresh']['agree']);
+        // Product's two embeds, Page\Index's, and the two Sale inherits
+        self::assertSame(5, $axes['embed']['agree']);
+        self::assertSame(2, $axes['refresh']['agree']);
         self::assertSame(1, $axes['purge']['agree']);
         self::assertSame(1, $axes['collection']['agree']);
         foreach ($axes as $axis) {
@@ -111,7 +113,8 @@ final class ParityFixtureTest extends TestCase
     public function testAPathOnlyEmbedSrcIsNotComparedAsATemplateButItsTargetIs(): void
     {
         $summary = FixtureReports::report()['summary'];
-        self::assertSame(['embed' => ['pathOnly' => 1]], (array) $summary['writtenArgumentsNotComparable']);
+        // one in Product, and the same attribute again on Sale, which inherits the method
+        self::assertSame(['embed' => ['pathOnly' => 2]], (array) $summary['writtenArgumentsNotComparable']);
 
         // Product embeds `/products{?q}`: the dump qualifies it, the check does not, so its template is left out...
         $template = FixtureReports::report(static function (array $rows): array {
@@ -303,16 +306,25 @@ final class ParityFixtureTest extends TestCase
             },
             [],
         ];
-        yield 'an inherited onGet that declares something is only the dump\'s (own-class methods)' => [
+        yield 'an embed of an inherited onGet only in the extension' => [
             static function (array $rows): array {
-                $rows['app://self/sale']['methods']['onGet'] = [
-                    'source' => 'src/Resource/App/Product.php:17',
-                    'embed' => [['rel' => 'stock', 'uri' => 'app://self/product/stock']],
-                ];
+                unset($rows['app://self/sale']['methods']['onGet']['embed'][1]);
 
                 return $rows;
             },
-            [['embed', 'app://self/sale', 'dump_only'], ['methods', 'app://self/sale', 'dump_only']],
+            [['embed', 'app://self/sale', 'extension_only']],
+        ];
+        yield 'an inherited onGet that the dump does not list' => [
+            static function (array $rows): array {
+                unset($rows['app://self/sale']['methods']['onGet']);
+
+                return $rows;
+            },
+            [
+                ['methods', 'app://self/sale', 'extension_only'],
+                ['embed', 'app://self/sale', 'extension_only'],
+                ['embed', 'app://self/sale', 'extension_only'],
+            ],
         ];
         yield 'embed target differs' => [
             static function (array $rows): array {

@@ -268,6 +268,46 @@ final class ParityCheckerTest extends TestCase
         self::assertNotContains('cacheableArguments', $report->summary['notExercised']);
     }
 
+    public function testTwoEmbedsAtTheSameOffsetOfDifferentFilesAreEachPairedWithTheirOwnRelation(): void
+    {
+        // an inherited method's attribute sits in the parent's file: offset 100 there is not offset 100 here
+        $own = $this->method('Embed', 'onGet', [['name' => 'rel', 'type' => 'string', 'value' => 'mine']], 100);
+        $inherited = ['file' => 'src/Base.php'] + $this->method(
+            'Embed',
+            'onPut',
+            [['name' => 'rel', 'type' => 'string', 'value' => 'theirs']],
+            100,
+        );
+        $resource = $this->resource('app://self/a', ['onGet', 'onPut'], [$own, $inherited]);
+        $resource['relations'][] = [
+            'kind' => 'embed',
+            'rel' => 'mine',
+            'method' => 'onGet',
+            'targetUri' => 'app://self/b',
+            'file' => 'src/A.php',
+            'byteOffset' => 100,
+            'line' => 12,
+        ];
+        $resource['relations'][] = [
+            'kind' => 'embed',
+            'rel' => 'theirs',
+            'method' => 'onPut',
+            'targetUri' => 'app://self/c',
+            'file' => 'src/Base.php',
+            'byteOffset' => 100,
+            'line' => 12,
+        ];
+        $row = $this->row('app://self/a', ['methods' => [
+            'onGet' => ['source' => 'src/A.php:14', 'embed' => [['rel' => 'mine', 'uri' => 'app://self/b']]],
+            'onPut' => ['source' => 'src/Base.php:14', 'embed' => [['rel' => 'theirs', 'uri' => 'app://self/c']]],
+        ]]);
+
+        $report = $this->compare([$row], $this->extension([$resource]));
+
+        self::assertSame([], $report->findings);
+        self::assertSame(['compared' => 2, 'agree' => 2, 'diff' => 0], $report->summary['axes']['embed']);
+    }
+
     public function testAnEmbedTheExtensionCouldNotResolveShowsWhy(): void
     {
         $resource = $this->resource('app://self/a', ['onGet'], [

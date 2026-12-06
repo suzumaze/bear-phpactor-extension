@@ -1,0 +1,506 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Suzumaze\BearPhpactor\Tests\Unit\Semantic\Resource;
+
+use PHPUnit\Framework\TestCase;
+use Suzumaze\BearPhpactor\LanguageServer\SemanticQueryHandler;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFacts;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFactsQuery;
+use Suzumaze\BearPhpactor\Semantic\Result\SemanticStatus;
+use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
+use Suzumaze\BearPhpactor\Tests\Unit\Semantic\Resource\Support\CountingParser;
+
+use function Amp\Promise\wait;
+
+/**
+ * A Resource that does not redeclare an `on*` method has its parent's: PHP calls it and reads its attributes.
+ * Class attributes are not inherited (ReflectionClass::getAttributes() returns the class's own).
+ */
+final class ResourceFactsInheritanceTest extends TestCase
+{
+    private const PARENT = <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use BEAR\RepositoryModule\Annotation\Cacheable;
+use BEAR\RepositoryModule\Annotation\Refresh;
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\Annotation\Link;
+use BEAR\Resource\ResourceObject;
+
+#[Cacheable]
+abstract class Base extends ResourceObject
+{
+    #[Embed(rel: 'author', src: '/authors/1')]
+    #[Embed(rel: 'stock', src: 'app://self/stock{?code}')]
+    #[Link(rel: 'collection', href: '/bases')]
+    public function onGet(): static
+    {
+        $this->body = ['id' => 1];
+
+        return $this;
+    }
+
+    #[Refresh(uri: 'app://self/stock')]
+    public function onPut(): static
+    {
+        return $this;
+    }
+
+    protected function onProtected(): void
+    {
+    }
+
+    public function helper(): void
+    {
+    }
+}
+PHP;
+
+    private const PLAIN_CHILD = "<?php\nnamespace Acme\\App\\Resource\\App;\n\nclass Child extends Base {}\n";
+
+    private string $root = '';
+
+    protected function tearDown(): void
+    {
+        if ($this->root !== '') {
+            $this->removeTree($this->root);
+        }
+    }
+
+    public function testAnInheritedMethodIsListedWithItsRelationsReadFromTheParentsFile(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+class Child extends Base
+{
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame(['onGet', 'onPut'], array_column($this->rows($facts->methods, ['name']), 'name'));
+        foreach ($facts->methods as $method) {
+            self::assertSame('Acme\\App\\Resource\\App\\Base', $method->declaringClass);
+            self::assertSame('src/Resource/App/Base.php', $method->file);
+        }
+        self::assertNull($facts->methodsIncomplete);
+        self::assertSame(
+            ['app://self/authors/1', 'app://self/bases', 'app://self/stock'],
+            array_map(static fn ($relation): string => $relation->targetUri->uri(), $facts->outgoingRelations),
+        );
+        foreach ($facts->outgoingRelations as $relation) {
+            // the Resource is the source; the attribute, and the offset in it, are the parent's
+            self::assertSame('app://self/child', $relation->sourceUri->uri());
+            self::assertSame($this->root . '/src/Resource/App/Base.php', $relation->sourceFile);
+            self::assertSame('Acme\\App\\Resource\\App\\Base', $relation->declaringClass);
+            self::assertSame(
+                $relation->line,
+                substr_count((string) file_get_contents($relation->sourceFile), "\n", 0, $relation->byteOffset) + 1,
+            );
+        }
+        foreach ($facts->attributes as $attribute) {
+            self::assertSame('src/Resource/App/Base.php', $attribute->file);
+            self::assertSame('Acme\\App\\Resource\\App\\Base', $attribute->declaringClass);
+        }
+    }
+
+    public function testTheHandlerSaysWhereAnInheritedMethodAndItsAttributesAreWritten(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use Vendor\Lib\Missing;
+
+class Child extends Base
+{
+    use Missing;
+}
+PHP,
+        ]);
+        $handler = new SemanticQueryHandler($workspace->root());
+
+        $attributes = wait($handler->describeResourceAttributes('app://self/child'))['data']['attributes'];
+        $described = wait($handler->describeResource('app://self/child'))['data'];
+
+        self::assertNotSame([], $attributes);
+        foreach ($attributes as $attribute) {
+            self::assertSame('src/Resource/App/Base.php', $attribute['file']);
+            self::assertSame('Acme\\App\\Resource\\App\\Base', $attribute['declaringClass']);
+            self::assertGreaterThan(0, $attribute['line']);
+        }
+        self::assertSame(
+            ['src/Resource/App/Base.php', 'src/Resource/App/Base.php'],
+            array_column($described['methods'], 'sourcePath'),
+        );
+        self::assertSame(
+            ['Acme\\App\\Resource\\App\\Base', 'Acme\\App\\Resource\\App\\Base'],
+            array_column($described['methods'], 'declaringClass'),
+        );
+        self::assertSame('src/Resource/App/Base.php', $described['relationsOut'][0]['sourcePath']);
+        self::assertSame('Acme\\App\\Resource\\App\\Base', $described['relationsOut'][0]['declaringClass']);
+        self::assertSame(
+            ['reason' => 'trait_not_read', 'name' => 'Vendor\\Lib\\Missing'],
+            $described['methodsIncomplete'],
+        );
+    }
+
+    public function testClassAttributesAreTheResourcesOwnAndNotTheParents(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame([], array_filter(
+            $facts->attributes,
+            static fn ($attribute): bool => $attribute->target === 'class',
+        ));
+        // the parent itself keeps its own
+        $parent = $this->facts($workspace, 'app://self/base');
+        self::assertSame(['Cacheable'], array_map(
+            static fn ($attribute): string => $attribute->name,
+            array_values(array_filter($parent->attributes, static fn ($a): bool => $a->target === 'class')),
+        ));
+    }
+
+    public function testAnOverridingMethodHidesTheParentsAttributes(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+class Child extends Base
+{
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        // onGet is the child's, with none of the parent's #[Embed] or #[Link]; onPut is still the parent's
+        self::assertSame(['onGet', 'onPut'], array_column($this->rows($facts->methods, ['name']), 'name'));
+        self::assertSame(
+            ['Acme\\App\\Resource\\App\\Child', 'Acme\\App\\Resource\\App\\Base'],
+            array_map(static fn ($method): string => $method->declaringClass, $facts->methods),
+        );
+        self::assertSame([], $facts->outgoingRelations);
+        self::assertSame(['Refresh'], array_map(static fn ($a): string => $a->name, $facts->attributes));
+        self::assertSame('onPut', $facts->attributes[0]->methodName);
+    }
+
+    public function testAMethodNameThatDiffersOnlyInCaseIsAnOverride(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+class Child extends Base
+{
+    public function onGET(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame(['onGET', 'onPut'], array_column($this->rows($facts->methods, ['name']), 'name'));
+        self::assertSame([], $facts->outgoingRelations);
+    }
+
+    public function testAPathOnlyTargetOfAnInheritedMethodTakesTheResourcesScheme(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/Page/Home.php' => "<?php\nnamespace Acme\\App\\Resource\\Page;\n\n"
+                . "class Home extends \\Acme\\App\\Resource\\App\\Base {}\n",
+        ]);
+
+        $facts = $this->facts($workspace, 'page://self/home');
+
+        self::assertSame(
+            ['app://self/stock', 'page://self/authors/1', 'page://self/bases'],
+            array_map(static fn ($relation): string => $relation->targetUri->uri(), $facts->outgoingRelations),
+        );
+    }
+
+    public function testAProtectedMethodAndAHelperAreNotResourceMethods(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+        $names = array_map(static fn ($method): string => $method->name, $facts->methods);
+
+        self::assertNotContains('onProtected', $names);
+        self::assertNotContains('helper', $names);
+    }
+
+    public function testEditingAParentRefreshesTheCachedChild(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+        $parser = new CountingParser();
+        $query = new ResourceFactsQuery(parser: $parser);
+
+        $first = $query->describeInWorkspace($workspace, 'app://self/child');
+        self::assertInstanceOf(ResourceFacts::class, $first->value);
+        $parses = $parser->parseCount;
+        $query->describeInWorkspace($workspace, 'app://self/child');
+        self::assertSame($parses, $parser->parseCount, 'an unchanged parent is served from the cache');
+
+        $file = $this->root . '/src/Resource/App/Base.php';
+        $modified = filemtime($file);
+        self::assertIsInt($modified);
+        $source = (string) file_get_contents($file);
+        // same size, same timestamp: only the content differs
+        $changed = str_replace('/authors/1', '/authors/2', $source);
+        self::assertSame(strlen($source), strlen($changed));
+        file_put_contents($file, $changed);
+        touch($file, $modified);
+
+        $third = $query->describeInWorkspace($workspace, 'app://self/child');
+
+        self::assertInstanceOf(ResourceFacts::class, $third->value);
+        self::assertContains(
+            'app://self/authors/2',
+            array_map(static fn ($relation): string => $relation->targetUri->uri(), $third->value->outgoingRelations),
+        );
+        self::assertGreaterThan($parses, $parser->parseCount);
+    }
+
+    public function testAParentThatAppearsLaterIsPickedUp(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+        $query = new ResourceFactsQuery();
+
+        $first = $query->describeInWorkspace($workspace, 'app://self/child');
+        self::assertInstanceOf(ResourceFacts::class, $first->value);
+        self::assertSame([], $first->value->methods);
+        self::assertSame(
+            ['reason' => 'parent_not_read', 'name' => 'Acme\\App\\Resource\\App\\Base'],
+            $first->value->methodsIncomplete,
+        );
+
+        file_put_contents($this->root . '/src/Resource/App/Base.php', self::PARENT);
+
+        $second = $query->describeInWorkspace($workspace, 'app://self/child');
+        self::assertInstanceOf(ResourceFacts::class, $second->value);
+        self::assertSame(['onGet', 'onPut'], array_column($this->rows($second->value->methods, ['name']), 'name'));
+        self::assertNull($second->value->methodsIncomplete);
+    }
+
+    public function testTheParentsFileIsAmongTheEvidence(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+
+        $result = (new ResourceFactsQuery())->describeInWorkspace($workspace, 'app://self/child');
+
+        self::assertSame(
+            ['src/Resource/App/Base.php', 'src/Resource/App/Child.php'],
+            array_values(array_unique(array_map(static fn ($p): string => (string) $p->path, $result->provenance))),
+        );
+    }
+
+    public function testAParentThatCannotBeReadSaysSo(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Child.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use Vendor\Lib\Base;
+
+class Child extends Base
+{
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        // what the Resource declares is still listed; the flag says that more may be inherited
+        self::assertSame(['onGet'], array_column($this->rows($facts->methods, ['name']), 'name'));
+        self::assertSame(['reason' => 'parent_not_read', 'name' => 'Vendor\\Lib\\Base'], $facts->methodsIncomplete);
+    }
+
+    public function testAnInjectionTraitDoesNotMakeTheMethodListIncomplete(): void
+    {
+        $workspace = $this->project([
+            'src/Inject/LoggerInject.php' => "<?php\nnamespace Acme\\App\\Inject;\n\ntrait LoggerInject\n{\n"
+                . "    public function setLogger(object \$logger): void\n    {\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Inject\\LoggerInject;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use LoggerInject;\n\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame(['onGet'], array_column($this->rows($facts->methods, ['name']), 'name'));
+        self::assertNull($facts->methodsIncomplete);
+    }
+
+    public function testATraitThatDeclaresAResourceMethodIsReportedAsIncomplete(): void
+    {
+        $workspace = $this->project([
+            'src/Trait/Readable.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait Readable\n{\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\Readable;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use Readable;\n}\n",
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame([], $facts->methods);
+        self::assertSame(
+            ['reason' => 'trait_declares_resource_method', 'name' => 'Acme\\App\\Trait\\Readable'],
+            $facts->methodsIncomplete,
+        );
+    }
+
+    public function testATraitThatCannotBeReadIsReportedAsIncomplete(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use BEAR\\Resource\\ResourceObject;\nuse Vendor\\Lib\\SomeTrait;\n\n"
+                . "class Child extends ResourceObject\n{\n    use SomeTrait;\n}\n",
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame(
+            ['reason' => 'trait_not_read', 'name' => 'Vendor\\Lib\\SomeTrait'],
+            $facts->methodsIncomplete,
+        );
+    }
+
+    public function testATraitOfAParentIsReadToo(): void
+    {
+        $workspace = $this->project([
+            'src/Trait/Readable.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait Readable\n{\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+            'src/Resource/App/Base.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\Readable;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "abstract class Base extends ResourceObject\n{\n    use Readable;\n}\n",
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame('trait_declares_resource_method', $facts->methodsIncomplete['reason'] ?? null);
+    }
+
+    public function testAClassThatExtendsResourceObjectDirectlyIsComplete(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use BEAR\\Resource\\ResourceObject;\n\nclass Child extends ResourceObject\n{\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+        ]);
+
+        self::assertNull($this->facts($workspace, 'app://self/child')->methodsIncomplete);
+    }
+
+    /**
+     * @param array<string,string> $files path relative to the project => PHP source
+     */
+    private function project(array $files): WorkspaceContext
+    {
+        $this->root = sys_get_temp_dir() . '/bear-facts-inherit-' . bin2hex(random_bytes(8));
+        self::assertTrue(mkdir($this->root, 0777, true));
+        $this->root = (string) realpath($this->root);
+        file_put_contents($this->root . '/composer.json', '{"autoload":{"psr-4":{"Acme\\\\App\\\\":"src/"}}}');
+        foreach ($files as $path => $source) {
+            $file = $this->root . '/' . $path;
+            self::assertTrue(is_dir(dirname($file)) || mkdir(dirname($file), 0777, true));
+            file_put_contents($file, $source);
+        }
+        $workspace = WorkspaceContext::fromRoot($this->root)->value;
+        self::assertInstanceOf(WorkspaceContext::class, $workspace);
+
+        return $workspace;
+    }
+
+    private function facts(WorkspaceContext $workspace, string $uri): ResourceFacts
+    {
+        $result = (new ResourceFactsQuery())->describeInWorkspace($workspace, $uri);
+
+        self::assertSame(SemanticStatus::Ok, $result->status);
+        self::assertInstanceOf(ResourceFacts::class, $result->value);
+
+        return $result->value;
+    }
+
+    /**
+     * @param list<object> $objects
+     * @param list<string> $properties
+     * @return list<array<string,mixed>>
+     */
+    private function rows(array $objects, array $properties): array
+    {
+        return array_map(static function (object $object) use ($properties): array {
+            $row = [];
+            foreach ($properties as $property) {
+                $row[$property] = $object->{$property};
+            }
+
+            return $row;
+        }, $objects);
+    }
+
+    private function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            unlink($path);
+
+            return;
+        }
+        if (!is_dir($path)) {
+            return;
+        }
+        foreach (scandir($path) ?: [] as $entry) {
+            if ($entry !== '.' && $entry !== '..') {
+                $this->removeTree($path . '/' . $entry);
+            }
+        }
+        rmdir($path);
+    }
+}

@@ -218,6 +218,7 @@ final class ProjectDiagnosticsQuery
             }
         }
 
+        $declared = [];
         foreach ($inventory->value->resources as $resource) {
             $resourcePath = $workspace->accessPolicy()->inspectExisting($resource->file);
             if ($resourcePath->value === null) {
@@ -237,13 +238,15 @@ final class ProjectDiagnosticsQuery
                 continue;
             }
 
+            // What a Resource inherits is written in its parent's file, so the same problem is found again for
+            // every Resource that inherits it: it is reported once, where it is written.
             $this->diagnoseRelations(
                 $workspace,
                 $facts->value,
                 $resourcePath->value->relative,
-                $items,
+                $declared,
             );
-            $this->diagnoseEmbedReplacements($facts->value, $resourcePath->value->relative, $items);
+            $this->diagnoseEmbedReplacements($facts->value, $resourcePath->value->relative, $declared);
             $this->diagnoseContracts(
                 $workspace,
                 $facts->value,
@@ -254,6 +257,21 @@ final class ProjectDiagnosticsQuery
             );
         }
 
+        $seen = [];
+        foreach ($declared as $item) {
+            $key = json_encode([
+                $item->code,
+                $item->path,
+                $item->byteStart,
+                $item->byteEnd,
+                $item->subject,
+                $item->details,
+            ], JSON_THROW_ON_ERROR);
+            if (!isset($seen[$key])) {
+                $seen[$key] = true;
+                $items[] = $item;
+            }
+        }
         $this->sortItems($items);
 
         $total = count($items);
@@ -598,7 +616,10 @@ final class ProjectDiagnosticsQuery
         array &$items,
     ): void {
         foreach ($facts->outgoingRelations as $relation) {
-            [$rangeStart, $rangeEnd] = $this->relationAttributeRange($facts, $relation->byteOffset);
+            // The attribute is in the file that declares the method, which is a parent's for an inherited one.
+            $writtenIn = $workspace->accessPolicy()->inspectExisting($relation->sourceFile)->value->relative
+                ?? $relativePath;
+            [$rangeStart, $rangeEnd] = $this->relationAttributeRange($facts, $writtenIn, $relation->byteOffset);
             $target = $this->resourceQuery->resolveInWorkspace(
                 $workspace,
                 $relation->targetUri->uri(),
@@ -609,7 +630,7 @@ final class ProjectDiagnosticsQuery
                     'relation_target_' . $this->statusSuffix($target->status),
                     $target->status,
                     $relation->targetUri->uri(),
-                    $relativePath,
+                    $writtenIn,
                     $rangeStart,
                     $rangeEnd,
                     [
@@ -635,7 +656,7 @@ final class ProjectDiagnosticsQuery
                 'relation_method_not_found',
                 SemanticStatus::NotFound,
                 $relation->targetUri->uri() . '#' . $relation->targetMethod,
-                $relativePath,
+                $writtenIn,
                 $rangeStart,
                 $rangeEnd,
                 [
@@ -662,7 +683,7 @@ final class ProjectDiagnosticsQuery
                     $replacement['earlyExit'] ? 'embed_body_replaced_on_early_exit' : 'embed_body_replaced',
                     SemanticStatus::Ok,
                     $facts->resource->uri->uri() . '#' . $method->name,
-                    $relativePath,
+                    $method->file === '' ? $relativePath : $method->file,
                     details: ['line' => $replacement['line'], 'rels' => $replacement['rels']],
                 );
             }
@@ -670,11 +691,12 @@ final class ProjectDiagnosticsQuery
     }
 
     /** @return array{int,int} */
-    private function relationAttributeRange(ResourceFacts $facts, int $byteOffset): array
+    private function relationAttributeRange(ResourceFacts $facts, string $file, int $byteOffset): array
     {
         foreach ($facts->attributes as $attribute) {
             if (
-                $attribute->byteStart === $byteOffset
+                $attribute->file === $file
+                && $attribute->byteStart === $byteOffset
                 && in_array($attribute->name, ['Embed', 'Link'], true)
             ) {
                 return [$attribute->byteStart, $attribute->byteEnd];

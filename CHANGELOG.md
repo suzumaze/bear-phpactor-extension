@@ -42,6 +42,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `declaringClass` next to the `sourcePath` and `byteOffset` it already had. Both are the Resource's own file and
   class until the Resource inherits methods (see below). `tools/qr-graph-parity.php` pairs an `#[Embed]` or
   `#[Link]` with its relation by file and offset, no longer by offset alone.
+- A Resource that does not redeclare an `on*` method now has its parent's, as PHP calls it. The facts of a
+  class read every parent up to `BEAR\Resource\ResourceObject` through the project's PSR-4 map, and take each
+  public `on[A-Z]*` method once, from the class nearest the Resource (method names compare without regard to
+  case, so `onGET()` overrides `onGet()`). Its `#[Embed]`, `#[Link]`, `#[Refresh]`, `#[Purge]`,
+  `#[CacheableResponse]`, `#[JsonSchema]` and the rest are read from that declaration only: an overriding
+  method hides the parent's. The Resource is the source of its relations (a path-only `src` takes its scheme), while
+  `sourcePath`, `byteOffset`, `line`, `file` and `declaringClass` point into the parent's file, which is also
+  listed in `provenance` and watched by the cache: editing a parent, or a parent that did not exist yet,
+  refreshes the child. Class attributes are the Resource's own (reflection does not return a parent's), as are
+  the `referencesOut` calls. `bear/resource/describe` gives each method its `sourcePath` and `declaringClass`.
+  When the class chain cannot be read completely the reply says why in `methodsIncomplete`
+  (`{reason, name}`: `parent_not_read`, `trait_not_read`, `trait_declares_resource_method`): methods the
+  Resource inherits may be missing, and a trait that declares no `on*` method (an injection trait) does not
+  count. Diagnostics report a problem in an inherited `#[Embed]` or `#[Link]` once, in the file that writes it.
 
 ## [0.3.14] - 2026-12-03
 

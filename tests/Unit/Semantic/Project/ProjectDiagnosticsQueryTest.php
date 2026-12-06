@@ -501,6 +501,43 @@ PHP;
         self::assertSame('high', $result->value[0]->details['confidence']);
     }
 
+    public function testAProblemInAnInheritedMethodIsReportedOnceWhereItIsWritten(): void
+    {
+        $this->write('/src/Resource/App/Shared.php', <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+use BEAR\Resource\Annotation\Embed;
+abstract class Shared extends \BEAR\Resource\ResourceObject
+{
+    #[Embed(rel: 'ghost', src: 'app://self/inherited-ghost')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP);
+        foreach (['First', 'Second'] as $name) {
+            $this->write('/src/Resource/App/' . $name . '.php', "<?php\nnamespace Acme\\App\\Resource\\App;\n"
+                . "final class {$name} extends Shared {}\n");
+        }
+        $workspace = WorkspaceContext::fromRoot($this->workspace);
+        self::assertInstanceOf(WorkspaceContext::class, $workspace->value);
+
+        $result = (new ProjectDiagnosticsQuery())->diagnoseInWorkspace($workspace->value, limit: 100);
+
+        self::assertInstanceOf(ProjectDiagnostics::class, $result->value);
+        $items = array_values(array_filter(
+            $result->value->items,
+            static fn ($item): bool => $item->subject === 'app://self/inherited-ghost',
+        ));
+        // found again for each of Shared, First and Second, but written once
+        self::assertCount(1, $items);
+        self::assertSame('relation_target_not_found', $items[0]->code);
+        self::assertSame('src/Resource/App/Shared.php', $items[0]->path);
+        $source = (string) file_get_contents($this->workspace . '/src/Resource/App/Shared.php');
+        self::assertSame(strpos($source, 'Embed(rel'), $items[0]->byteStart);
+    }
+
     private function write(string $path, string $contents): void
     {
         self::assertNotFalse(file_put_contents($this->workspace . $path, $contents));

@@ -51,6 +51,7 @@ use Suzumaze\BearPhpactor\Semantic\Resource\ResourceIncomingRelationsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChain;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChainQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventory;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceMethodFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceReference;
@@ -1147,6 +1148,14 @@ final class SemanticQueryHandler implements Handler
             'methods' => array_map(
                 fn ($method): array => [
                     'name' => $method->name,
+                    // The method is written in this file and class; for an inherited method that is the parent's,
+                    // and the byte ranges and lines of its responseBody are in it.
+                    'sourcePath' => $method->file === ''
+                        ? $this->relativePath($facts->resource->file)
+                        : $method->file,
+                    'declaringClass' => $method->declaringClass === ''
+                        ? $facts->resource->fqn
+                        : $method->declaringClass,
                     'parameters' => array_map(
                         static fn ($parameter): array => [
                             'name' => $parameter->name,
@@ -1176,7 +1185,7 @@ final class SemanticQueryHandler implements Handler
                             ? [] : ['inferredTypes' => [
                                 'source' => 'phpactor',
                                 'items' => $this->bodyTypeResolver->resolve(
-                                    $facts->resource->file,
+                                    $this->methodFile($facts, $method),
                                     $method->responseShape->valueRanges,
                                 ),
                             ]]),
@@ -1184,6 +1193,7 @@ final class SemanticQueryHandler implements Handler
                 ],
                 $facts->methods,
             ),
+            ...($facts->methodsIncomplete === null ? [] : ['methodsIncomplete' => $facts->methodsIncomplete]),
             ...($facts->declaredBody === null ? [] : ['declaredBody' => [
                 'source' => 'docblock',
                 'tag' => $facts->declaredBody->tag,
@@ -1317,6 +1327,16 @@ final class SemanticQueryHandler implements Handler
             'line' => $relation->line,
             ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
         ];
+    }
+
+    /** Absolute path of the file that declares the method: the parent's when the Resource inherits it */
+    private function methodFile(ResourceFacts $facts, ResourceMethodFact $method): string
+    {
+        if ($method->file === '' || $this->workspace->value === null) {
+            return $facts->resource->file;
+        }
+
+        return rtrim($this->workspace->value->root(), '/') . '/' . $method->file;
     }
 
     /** @return array<string,mixed> */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Suzumaze\BearPhpactor\Util;
 
+use Microsoft\PhpParser\NamespacedNameInterface;
 use Microsoft\PhpParser\Node\Statement\ClassDeclaration;
 use Microsoft\PhpParser\Parser;
 
@@ -156,7 +157,7 @@ final class ResourceObjectInheritance
     /**
      * 構文解析したクラスが、探していた完全修飾名のものか。PHP のクラス名は大文字小文字を区別しない。
      */
-    public static function declares(ClassDeclaration $class, string $fqn): bool
+    public static function declares(NamespacedNameInterface $class, string $fqn): bool
     {
         return strcasecmp(ltrim((string) $class->getNamespacedName(), '\\'), ltrim($fqn, '\\')) === 0;
     }

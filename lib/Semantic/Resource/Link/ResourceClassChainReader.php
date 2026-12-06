@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Suzumaze\BearPhpactor\Semantic\Resource\Link;
 
 use Microsoft\PhpParser\Node\ClassBaseClause;
+use Microsoft\PhpParser\Node\DelimitedList;
+use Microsoft\PhpParser\Node\MethodDeclaration;
 use Microsoft\PhpParser\Node\QualifiedName;
 use Microsoft\PhpParser\Node\Statement\ClassDeclaration;
+use Microsoft\PhpParser\Node\Statement\TraitDeclaration;
 use Microsoft\PhpParser\Node\TraitUseClause;
 use Microsoft\PhpParser\Parser;
 use Suzumaze\BearPhpactor\Resource\Model\Project;
@@ -21,11 +24,17 @@ use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
  *
  * 1回の問い合わせの間だけ使う。同じファイルは1度しか構文解析しない。読んだファイルは
  * すべて workspace の範囲内かを確かめ、`files()` に残す (出典として返すため)。
+ *
+ * 読もうとして見つからなかった名前 (`unresolvedNames()`) と、見つかったが使えなかったファイルも
+ * 控えておく。結果を覚えておく側が、後からそのファイルが現れた・直ったことに気づくため
+ * (`dependencies()`)。
  */
 final class ResourceClassChainReader
 {
     private const MAX_PHP_BYTES = 2097152;
     private const MAX_DEPTH = 20;
+    /** トレイトの中のトレイトを辿る深さの上限 */
+    private const MAX_TRAIT_DEPTH = 8;
     private const RESOURCE_OBJECT = 'BEAR\Resource\ResourceObject';
 
     /** @var array<string,ChainClass|null> */
@@ -34,17 +43,29 @@ final class ResourceClassChainReader
     /** @var array<string,ResourceClassChain> */
     private array $chains = [];
 
-    /** @var array<string,true> workspace からの相対パス */
+    /** @var array<string,string> workspace からの相対パス => 絶対パス (構文解析できたもの) */
     private array $files = [];
+
+    /** @var array<string,true> 絶対パス (見つかったが使えなかったものも含む) */
+    private array $dependencies = [];
+
+    /** @var array<string,true> ファイルに解決できなかった完全修飾名 */
+    private array $unresolved = [];
+
+    /** @var array<string,array{reason:string,name:string}|null> トレイトの完全修飾名 => 問題 */
+    private array $traits = [];
 
     private ResourceObjectInheritance $inheritance;
 
     public function __construct(
         private WorkspaceContext $workspace,
-        Project $project,
+        ?Project $project,
         private Parser $parser = new Parser(),
     ) {
-        $this->inheritance = new ResourceObjectInheritance($project->root(), $project->psr4());
+        $this->inheritance = new ResourceObjectInheritance(
+            $project?->root() ?? $workspace->root(),
+            $project?->psr4() ?? [],
+        );
     }
 
     public function chain(ResourceResolution $resource): ResourceClassChain
@@ -54,25 +75,40 @@ final class ResourceClassChainReader
             return $this->chains[$key];
         }
 
-        $classes = [];
-        $parentNotRead = false;
-        $visited = [];
-        $class = $this->read($resource->file, $resource->fqn);
-        while ($class !== null && count($classes) < self::MAX_DEPTH) {
-            $classes[] = $class;
-            $visited[$class->fqn] = true;
-            $parent = $this->parentName($class->declaration);
-            if ($parent === null || $parent === self::RESOURCE_OBJECT) {
-                break;
-            }
-            $file = isset($visited[$parent]) ? null : $this->inheritance->fileForFqn($parent);
-            $class = $file === null ? null : $this->read($file, $parent, true);
-            if ($class === null) {
-                $parentNotRead = true;
-            }
-        }
+        return $this->chains[$key] = $this->walk($this->read($resource->file, $resource->fqn));
+    }
 
-        return $this->chains[$key] = new ResourceClassChain($classes, $parentNotRead || $classes === []);
+    /**
+     * 呼び出し側が先に読んで構文解析したリソースクラスから連鎖を作る。もう一度解析しないため。
+     */
+    public function startChain(
+        string $fqn,
+        string $file,
+        string $relative,
+        string $source,
+        ClassDeclaration $declaration,
+    ): ResourceClassChain {
+        return $this->chainFrom(new ChainClass(
+            $fqn,
+            $file,
+            $relative,
+            $source,
+            $declaration,
+            $this->traitNames($declaration) !== [],
+        ));
+    }
+
+    /**
+     * 構文解析済みのリソースクラスから連鎖を作る。呼び出し側が先にそのファイルを読んでいて、
+     * もう一度解析したくないとき。
+     */
+    public function chainFrom(ChainClass $first): ResourceClassChain
+    {
+        $this->classes[$first->file] = $first;
+        $this->files[$first->relative] = $first->file;
+        $this->dependencies[$first->file] = true;
+
+        return $this->walk($first);
     }
 
     /**
@@ -89,6 +125,179 @@ final class ResourceClassChainReader
     }
 
     /**
+     * 結果の元になったファイルの絶対パス。結果を覚えておくなら、これらの変更を見張る。
+     *
+     * @return list<string>
+     */
+    public function dependencies(): array
+    {
+        $files = array_keys($this->dependencies);
+        sort($files);
+
+        return $files;
+    }
+
+    /**
+     * ファイルに解決できなかった親クラス・トレイトの完全修飾名。後から psr-4 の下に現れるかもしれない。
+     *
+     * @return list<string>
+     */
+    public function unresolvedNames(): array
+    {
+        $names = array_keys($this->unresolved);
+        sort($names);
+
+        return $names;
+    }
+
+    /** 解決できなかった名前が、今はファイルになっているか確かめるために使う */
+    public function inheritance(): ResourceObjectInheritance
+    {
+        return $this->inheritance;
+    }
+
+    /**
+     * クラスが使うトレイトの完全修飾名。
+     *
+     * @return list<string>
+     */
+    public function traitNames(ClassDeclaration|TraitDeclaration $class): array
+    {
+        $members = $class instanceof ClassDeclaration
+            ? $class->classMembers->classMemberDeclarations
+            : $class->traitMembers->traitMemberDeclarations;
+        $names = [];
+        foreach ($members as $member) {
+            if (!$member instanceof TraitUseClause) {
+                continue;
+            }
+            $list = ParserNodes::optional($member->traitNameList);
+            if (!$list instanceof DelimitedList) {
+                continue;
+            }
+            foreach ($list->getElements() as $name) {
+                $resolved = $name instanceof QualifiedName ? $name->getResolvedName() : null;
+                if ($resolved !== null) {
+                    $names[] = ltrim((string) $resolved, '\\');
+                }
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * 連鎖のクラスが使うトレイトのうち、`on*` メソッドの一覧が信用できなくなる理由があれば最初の1つ。
+     *
+     * `trait_not_read`: トレイトをファイルにできなかった。`trait_declares_resource_method`: トレイトが
+     * `on*` メソッドを宣言している (使うクラスのメソッドとして働くが、ここでは読まない)。
+     * 注入のためのトレイトのように `on*` を持たないものは問題にならない。
+     *
+     * @return array{reason:string,name:string}|null
+     */
+    public function traitProblem(ChainClass $class): ?array
+    {
+        foreach ($this->traitNames($class->declaration) as $name) {
+            $problem = $this->traitState($name, 0);
+            if ($problem !== null) {
+                return $problem;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{reason:string,name:string}|null
+     */
+    private function traitState(string $fqn, int $depth): ?array
+    {
+        if (array_key_exists($fqn, $this->traits)) {
+            return $this->traits[$fqn];
+        }
+        $this->traits[$fqn] = null;
+        $problem = $this->readTrait($fqn, $depth);
+
+        return $this->traits[$fqn] = $problem;
+    }
+
+    /**
+     * @return array{reason:string,name:string}|null
+     */
+    private function readTrait(string $fqn, int $depth): ?array
+    {
+        $notRead = ['reason' => 'trait_not_read', 'name' => $fqn];
+        $file = $this->inheritance->fileForFqn($fqn);
+        if ($file === null) {
+            $this->unresolved[$fqn] = true;
+
+            return $notRead;
+        }
+        $path = $this->workspace->accessPolicy()->inspectExisting($file);
+        if ($path->value === null) {
+            return $notRead;
+        }
+        $this->dependencies[$path->value->absolute] = true;
+        $source = @file_get_contents($path->value->absolute, false, null, 0, self::MAX_PHP_BYTES + 1);
+        if ($source === false || strlen($source) > self::MAX_PHP_BYTES) {
+            return $notRead;
+        }
+        $trait = PhpClassDeclaration::findTraitInSource($source, $path->value->absolute, $this->parser);
+        if (!$trait instanceof TraitDeclaration || !ResourceObjectInheritance::declares($trait, $fqn)) {
+            return $notRead;
+        }
+        $this->files[$path->value->relative] = $path->value->absolute;
+
+        foreach ($trait->traitMembers->traitMemberDeclarations as $member) {
+            if ($member instanceof MethodDeclaration && ResourceClassChain::isResourceMethod($member)) {
+                return ['reason' => 'trait_declares_resource_method', 'name' => $fqn];
+            }
+        }
+        if ($depth >= self::MAX_TRAIT_DEPTH) {
+            return $notRead;
+        }
+        foreach ($this->traitNames($trait) as $name) {
+            $problem = $this->traitState($name, $depth + 1);
+            if ($problem !== null) {
+                return $problem;
+            }
+        }
+
+        return null;
+    }
+
+    private function walk(?ChainClass $first): ResourceClassChain
+    {
+        $classes = [];
+        $missingParent = null;
+        $visited = [];
+        $class = $first;
+        while ($class !== null) {
+            $classes[] = $class;
+            $visited[strtolower($class->fqn)] = true;
+            $parent = $this->parentName($class->declaration);
+            if ($parent === null || $parent === self::RESOURCE_OBJECT) {
+                break;
+            }
+            if (count($classes) >= self::MAX_DEPTH) {
+                $missingParent = $parent;
+                break;
+            }
+            $cycle = isset($visited[strtolower($parent)]);
+            $file = $cycle ? null : $this->inheritance->fileForFqn($parent);
+            if ($file === null && !$cycle) {
+                $this->unresolved[$parent] = true;
+            }
+            $class = $file === null ? null : $this->read($file, $parent, true);
+            if ($class === null) {
+                $missingParent = $parent;
+            }
+        }
+
+        return new ResourceClassChain($classes, $missingParent !== null || $classes === [], $missingParent);
+    }
+
+    /**
      * @param bool $mustDeclare the file was found for this name, so it has to declare that class
      */
     private function read(string $file, string $fqn, bool $mustDeclare = false): ?ChainClass
@@ -98,8 +307,14 @@ final class ResourceClassChainReader
             return null;
         }
         $key = $path->value->absolute;
+        $this->dependencies[$key] = true;
         if (array_key_exists($key, $this->classes)) {
-            return $this->classes[$key];
+            $cached = $this->classes[$key];
+            if ($cached !== null && $mustDeclare && strcasecmp($cached->fqn, $fqn) !== 0) {
+                return null;
+            }
+
+            return $cached;
         }
 
         $source = @file_get_contents($key, false, null, 0, self::MAX_PHP_BYTES + 1);
@@ -111,11 +326,10 @@ final class ResourceClassChainReader
             return $this->classes[$key] = null;
         }
         if ($mustDeclare && !ResourceObjectInheritance::declares($declaration, $fqn)) {
-            // The file stands where PSR-4 says the class is, yet declares another one. Not cached by file: the
-            // same file read for its own name below is fine.
+            // The file stands where PSR-4 says the class is, yet declares another one.
             return null;
         }
-        $this->files[$path->value->relative] = true;
+        $this->files[$path->value->relative] = $key;
 
         return $this->classes[$key] = new ChainClass(
             $fqn,
@@ -123,7 +337,7 @@ final class ResourceClassChainReader
             $path->value->relative,
             $source,
             $declaration,
-            $this->usesTraits($declaration),
+            $this->traitNames($declaration) !== [],
         );
     }
 
@@ -137,16 +351,5 @@ final class ResourceClassChainReader
         $resolved = $base->getResolvedName();
 
         return $resolved === null ? null : ltrim((string) $resolved, '\\');
-    }
-
-    private function usesTraits(ClassDeclaration $class): bool
-    {
-        foreach ($class->classMembers->classMemberDeclarations as $member) {
-            if ($member instanceof TraitUseClause) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }
