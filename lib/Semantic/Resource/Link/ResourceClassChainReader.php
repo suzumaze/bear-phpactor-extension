@@ -16,6 +16,7 @@ use Suzumaze\BearPhpactor\Resource\Model\Project;
 use Suzumaze\BearPhpactor\Semantic\Di\Composition\ParserNodes;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceResolution;
 use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
+use Suzumaze\BearPhpactor\Util\ClassNameResolution;
 use Suzumaze\BearPhpactor\Util\PhpClassDeclaration;
 use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
 
@@ -176,9 +177,9 @@ final class ResourceClassChainReader
                 continue;
             }
             foreach ($list->getElements() as $name) {
-                $resolved = $name instanceof QualifiedName ? $name->getResolvedName() : null;
+                $resolved = $name instanceof QualifiedName ? ClassNameResolution::resolve($name) : null;
                 if ($resolved !== null) {
-                    $names[] = ltrim((string) $resolved, '\\');
+                    $names[] = $resolved;
                 }
             }
         }
@@ -348,8 +349,6 @@ final class ResourceClassChainReader
         if (!$base instanceof QualifiedName) {
             return null;
         }
-        $resolved = $base->getResolvedName();
-
-        return $resolved === null ? null : ltrim((string) $resolved, '\\');
+        return ClassNameResolution::resolve($base);
     }
 }

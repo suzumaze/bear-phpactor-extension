@@ -62,6 +62,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `DependsOn` attribute of method `onGet` with `origin: overridden` and its own `file` and `declaringClass`.
   A parent that cannot be read is not guessed at (see `methodsIncomplete`). The parity tool compares all of them
   on the `dependsOn` axis.
+- A class, parent or trait of an installed package is found through the maps Composer generates, read as text
+  and never run: `vendor/composer/autoload_classmap.php` (class name => file) and `autoload_psr4.php` (a prefix
+  may have several directories, as `BEAR\Sunday\ => [src, src-deprecated]` has). The project's own
+  `composer.json` PSR-4 is tried first, because it describes the sources as they are now while the classmap is a
+  copy from the last `composer dump-autoload`; both are checked to stay inside the project. Before this, every
+  Resource using an injection trait from `vendor` (`ResourceInject`, `AuraSqlInject`) reported
+  `methodsIncomplete: trait_not_read`, although the trait declares no `on*` method.
+- `use` aliases are matched without regard to case when a parent or a trait is named, as PHP does:
+  `use setPath;` after `use Acme\Traits\SetPath;` is `Acme\Traits\SetPath`. The parser resolved it into the
+  current namespace and the trait was reported as `trait_not_read`.
 
 ## [0.3.14] - 2026-12-03
 

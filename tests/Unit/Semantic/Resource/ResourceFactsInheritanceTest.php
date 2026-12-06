@@ -575,6 +575,23 @@ PHP,
         );
     }
 
+    public function testATraitNamedInAnotherCaseThanItsImportIsTheImportedTrait(): void
+    {
+        // PHP compares the alias of a `use` without regard to case: `use readable;` is Acme\App\Trait\Readable
+        $workspace = $this->project([
+            'src/Trait/Readable.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait Readable\n{\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\Readable;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use readable;\n}\n",
+        ]);
+
+        self::assertSame(
+            ['reason' => 'trait_declares_resource_method', 'name' => 'Acme\\App\\Trait\\Readable'],
+            $this->facts($workspace, 'app://self/child')->methodsIncomplete,
+        );
+    }
+
     public function testATraitThatCannotBeReadIsReportedAsIncomplete(): void
     {
         $workspace = $this->project([
@@ -588,6 +605,71 @@ PHP,
         self::assertSame(
             ['reason' => 'trait_not_read', 'name' => 'Vendor\\Lib\\SomeTrait'],
             $facts->methodsIncomplete,
+        );
+    }
+
+    public function testAnInjectionTraitOfAnInstalledPackageIsReadThroughComposersMaps(): void
+    {
+        // one trait is listed in the classmap, the other lives in the second directory of a vendor PSR-4 prefix
+        $workspace = $this->project([
+            'vendor/composer/autoload_classmap.php' => "<?php\nreturn array(\n"
+                . "    'Vendor\\\\Lib\\\\ClassmapInject' => \$vendorDir . '/vendor-lib/ClassmapInject.php',\n);\n",
+            'vendor/composer/autoload_psr4.php' => "<?php\nreturn array(\n    'Vendor\\\\Lib\\\\' => array("
+                . "\$vendorDir . '/vendor-lib/src', \$vendorDir . '/vendor-lib/src-deprecated'),\n);\n",
+            'vendor/vendor-lib/ClassmapInject.php' => "<?php\nnamespace Vendor\\Lib;\n\ntrait ClassmapInject\n{\n"
+                . "    public function setA(object \$a): void\n    {\n    }\n}\n",
+            'vendor/vendor-lib/src-deprecated/PsrInject.php' => "<?php\nnamespace Vendor\\Lib;\n\ntrait PsrInject\n{\n"
+                . "    public function setB(object \$b): void\n    {\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use BEAR\\Resource\\ResourceObject;\nuse Vendor\\Lib\\ClassmapInject;\n"
+                . "use Vendor\\Lib\\PsrInject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use ClassmapInject;\n    use PsrInject;\n\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+        ]);
+
+        $result = (new ResourceFactsQuery())->describeInWorkspace($workspace, 'app://self/child');
+        $facts = $result->value;
+
+        self::assertInstanceOf(ResourceFacts::class, $facts);
+        self::assertNull($facts->methodsIncomplete);
+        self::assertSame(['onGet'], array_column($this->rows($facts->methods, ['name']), 'name'));
+        $files = array_column(array_map(static fn ($entry): array => (array) $entry, $result->provenance), 'path');
+        self::assertContains('vendor/vendor-lib/ClassmapInject.php', $files);
+        self::assertContains('vendor/vendor-lib/src-deprecated/PsrInject.php', $files);
+    }
+
+    public function testAnInstalledTraitThatDeclaresAResourceMethodIsStillReported(): void
+    {
+        $workspace = $this->project([
+            'vendor/composer/autoload_classmap.php' => "<?php\nreturn array(\n"
+                . "    'Vendor\\\\Lib\\\\Readable' => \$vendorDir . '/vendor-lib/Readable.php',\n);\n",
+            'vendor/vendor-lib/Readable.php' => "<?php\nnamespace Vendor\\Lib;\n\ntrait Readable\n{\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use BEAR\\Resource\\ResourceObject;\nuse Vendor\\Lib\\Readable;\n\n"
+                . "class Child extends ResourceObject\n{\n    use Readable;\n}\n",
+        ]);
+
+        self::assertSame(
+            ['reason' => 'trait_declares_resource_method', 'name' => 'Vendor\\Lib\\Readable'],
+            $this->facts($workspace, 'app://self/child')->methodsIncomplete,
+        );
+    }
+
+    public function testATraitTheMapsDoNotListIsStillNotRead(): void
+    {
+        $workspace = $this->project([
+            'vendor/composer/autoload_classmap.php' => "<?php\nreturn array(\n"
+                . "    'Vendor\\\\Lib\\\\Other' => \$vendorDir . '/vendor-lib/Other.php',\n);\n",
+            'vendor/vendor-lib/Other.php' => "<?php\nnamespace Vendor\\Lib;\n\ntrait Other {}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use BEAR\\Resource\\ResourceObject;\nuse Vendor\\Lib\\Missing;\n\n"
+                . "class Child extends ResourceObject\n{\n    use Missing;\n}\n",
+        ]);
+
+        self::assertSame(
+            ['reason' => 'trait_not_read', 'name' => 'Vendor\\Lib\\Missing'],
+            $this->facts($workspace, 'app://self/child')->methodsIncomplete,
         );
     }
 
