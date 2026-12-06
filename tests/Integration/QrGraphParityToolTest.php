@@ -28,9 +28,9 @@ final class QrGraphParityToolTest extends TestCase
         $lines = explode("\n", rtrim($stdout));
         self::assertCount(1, $lines);
         $summary = json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR)['summary'];
-        self::assertSame(9, $summary['axes']['node']['agree']);
+        self::assertSame(10, $summary['axes']['node']['agree']);
         self::assertSame(['layout'], $summary['notExercised']);
-        self::assertStringContainsString('extension read 9/9 resources', $stderr);
+        self::assertStringContainsString('extension read 10/10 resources', $stderr);
     }
 
     public function testADisagreementExitsOneAndPrintsTheFindingBeforeTheSummary(): void

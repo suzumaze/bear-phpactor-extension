@@ -155,6 +155,185 @@ PHP,
         );
     }
 
+    public function testAnOverriddenOnGetsDependsOnStillApplies(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Root.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use BEAR\RepositoryModule\Annotation\DependsOn;
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\ResourceObject;
+
+abstract class Root extends ResourceObject
+{
+    #[DependsOn(uri: 'app://self/root-dependency')]
+    #[Embed(rel: 'root', src: 'app://self/root-embed')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+
+    #[DependsOn(uri: 'app://self/not-on-get')]
+    public function onPost(): static
+    {
+        return $this;
+    }
+}
+PHP,
+            'src/Resource/App/Middle.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use BEAR\RepositoryModule\Annotation\DependsOn;
+
+abstract class Middle extends Root
+{
+    #[DependsOn(uri: 'app://self/middle-dependency')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+
+    public function onPost(): static
+    {
+        return $this;
+    }
+}
+PHP,
+            'src/Resource/App/Leaf.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use BEAR\RepositoryModule\Annotation\DependsOn;
+
+class Leaf extends Middle
+{
+    #[DependsOn(uri: 'app://self/leaf-dependency')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+            'src/Resource/App/Plain.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+class Plain extends Middle
+{
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $leaf = $this->facts($workspace, 'app://self/leaf');
+        $dependsOn = array_values(array_filter($leaf->attributes, static fn ($a): bool => $a->name === 'DependsOn'));
+
+        // the effective onGet's own, then each onGet it overrides, each with its file; onPost is not read
+        self::assertSame(
+            [
+                ['app://self/leaf-dependency', null, 'Acme\\App\\Resource\\App\\Leaf'],
+                ['app://self/middle-dependency', 'overridden', 'Acme\\App\\Resource\\App\\Middle'],
+                ['app://self/root-dependency', 'overridden', 'Acme\\App\\Resource\\App\\Root'],
+            ],
+            $this->sorted(array_map(static fn ($a): array => [
+                (string) $a->arguments[0]->value,
+                $a->origin,
+                $a->declaringClass,
+            ], $dependsOn)),
+        );
+        foreach ($dependsOn as $attribute) {
+            self::assertSame('onGet', $attribute->methodName);
+            self::assertSame('method', $attribute->target);
+            $file = $this->root . '/' . $attribute->file;
+            self::assertSame(
+                substr_count((string) file_get_contents($file), "\n", 0, $attribute->byteStart) + 1,
+                $attribute->line,
+            );
+        }
+        self::assertSame(
+            ['src/Resource/App/Leaf.php', 'src/Resource/App/Middle.php', 'src/Resource/App/Root.php'],
+            $this->sorted(array_map(static fn ($a): string => $a->file, $dependsOn)),
+        );
+        // the parent's #[Embed] does not apply to an onGet that is overridden
+        self::assertSame([], $leaf->outgoingRelations);
+
+        // a Resource that overrides onGet() without attributes still has its parents' #[DependsOn]
+        $plain = $this->facts($workspace, 'app://self/plain');
+        self::assertSame(
+            ['app://self/middle-dependency', 'app://self/root-dependency'],
+            $this->sorted(array_map(static fn ($a): string => (string) $a->arguments[0]->value, $plain->attributes)),
+        );
+        self::assertSame(
+            ['overridden', 'overridden'],
+            array_map(static fn ($a): ?string => $a->origin, $plain->attributes),
+        );
+        self::assertSame([], $plain->outgoingRelations);
+    }
+
+    public function testAnOverriddenDependsOnIsNotInventedWhenAParentCannotBeRead(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Child.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use Vendor\Lib\Base;
+
+class Child extends Base
+{
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame([], $facts->attributes);
+        self::assertSame('parent_not_read', $facts->methodsIncomplete['reason'] ?? null);
+    }
+
+    public function testTheHandlerSaysWhichDependsOnIsOverridden(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use BEAR\RepositoryModule\Annotation\DependsOn;
+
+abstract class Base extends \BEAR\Resource\ResourceObject
+{
+    #[DependsOn(uri: 'app://self/dependency')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "class Child extends Base\n{\n    public function onGet(): static\n    {\n"
+                . "        return \$this;\n    }\n}\n",
+        ]);
+
+        $handler = new SemanticQueryHandler($workspace->root());
+        $attributes = wait($handler->describeResourceAttributes('app://self/child'))['data']['attributes'];
+
+        self::assertCount(1, $attributes);
+        self::assertSame('DependsOn', $attributes[0]['name']);
+        self::assertSame('onGet', $attributes[0]['method']);
+        self::assertSame('overridden', $attributes[0]['origin']);
+        self::assertSame('src/Resource/App/Base.php', $attributes[0]['file']);
+    }
+
     public function testClassAttributesAreTheResourcesOwnAndNotTheParents(): void
     {
         $workspace = $this->project([
@@ -467,6 +646,17 @@ PHP,
         self::assertInstanceOf(ResourceFacts::class, $result->value);
 
         return $result->value;
+    }
+
+    /**
+     * @param list<mixed> $values
+     * @return list<mixed>
+     */
+    private function sorted(array $values): array
+    {
+        sort($values);
+
+        return $values;
     }
 
     /**

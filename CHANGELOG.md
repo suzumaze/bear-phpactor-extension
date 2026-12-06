@@ -56,6 +56,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`{reason, name}`: `parent_not_read`, `trait_not_read`, `trait_declares_resource_method`): methods the
   Resource inherits may be missing, and a trait that declares no `on*` method (an injection trait) does not
   count. Diagnostics report a problem in an inherited `#[Embed]` or `#[Link]` once, in the file that writes it.
+- `#[DependsOn]` is read on every `onGet()` up the class chain, as `DependsOnTemplates` in BEAR.QueryRepository
+  and qr-graph read it: a class that overrides `onGet()` still has its parents' dependencies. The effective
+  `onGet()` keeps its own as ordinary attributes; each one on an `onGet()` it overrides is reported as a
+  `DependsOn` attribute of method `onGet` with `origin: overridden` and its own `file` and `declaringClass`.
+  A parent that cannot be read is not guessed at (see `methodsIncomplete`). The parity tool compares all of them
+  on the `dependsOn` axis.
 
 ## [0.3.14] - 2026-12-03
 

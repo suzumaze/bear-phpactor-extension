@@ -17,7 +17,7 @@ use Microsoft\PhpParser\Parser;
 use Microsoft\PhpParser\Token;
 use Microsoft\PhpParser\TokenKind;
 use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
-use Suzumaze\BearPhpactor\Semantic\Resource\Link\ChainClass;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ChainMethod;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChain;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChainReader;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticResult;
@@ -223,6 +223,7 @@ final class ResourceFactsQuery
             );
             array_push($relations, ...$methodRelations);
         }
+        array_push($attributes, ...$this->overriddenDependsOn($chain));
 
         usort(
             $methods,
@@ -291,6 +292,42 @@ final class ResourceFactsQuery
         );
 
         return $result;
+    }
+
+    /**
+     * `#[DependsOn]` on every `onGet()` the Resource's `onGet()` overrides. PHP and qr-graph union them: a parent's
+     * dependencies still apply when a subclass overrides the method (DependsOnTemplates::ofOnGet()). The effective
+     * `onGet()` keeps its own as ordinary attributes; these are marked `origin: overridden`.
+     *
+     * @return list<ResourceAttributeFact>
+     */
+    private function overriddenDependsOn(ResourceClassChain $chain): array
+    {
+        $declarations = $chain->declarationsOf('onGet');
+        $effective = array_shift($declarations);
+        if (!$effective instanceof ChainMethod || !ResourceClassChain::isResourceMethod($effective->node)) {
+            return [];
+        }
+
+        $facts = [];
+        foreach ($declarations as $declared) {
+            $attributes = $this->attributeFacts(
+                $declared->node,
+                'method',
+                $effective->node->getName(),
+                $declared->class->source,
+                $declared->class->relative,
+                $declared->class->fqn,
+                ResourceAttributeFact::ORIGIN_OVERRIDDEN,
+            );
+            foreach ($attributes as $attribute) {
+                if ($attribute->name === 'DependsOn') {
+                    $facts[] = $attribute;
+                }
+            }
+        }
+
+        return $facts;
     }
 
     /**

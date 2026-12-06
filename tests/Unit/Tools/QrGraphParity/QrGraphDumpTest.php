@@ -27,7 +27,7 @@ final class QrGraphDumpTest extends TestCase
     {
         $dump = QrGraphDump::fromFile(__DIR__ . '/../../../Fixture/QrGraphParity/dump.jsonl');
 
-        self::assertCount(9, $dump->resources);
+        self::assertCount(10, $dump->resources);
     }
 
     /** @dataProvider unusableDumps */

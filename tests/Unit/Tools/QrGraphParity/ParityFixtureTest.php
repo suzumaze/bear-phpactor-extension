@@ -17,11 +17,11 @@ final class ParityFixtureTest extends TestCase
 
         self::assertSame([], $report['findings']);
         $axes = $report['summary']['axes'];
-        self::assertSame(['compared' => 9, 'agree' => 9, 'diff' => 0], $axes['node']);
-        self::assertSame(['compared' => 9, 'agree' => 9, 'diff' => 0], $axes['nodeRoundTrip']);
-        // 9 methods the dump lists (two of them Sale's, inherited from Product); the 5 more the extension finds
-        // declare nothing qr-graph lists them by
-        self::assertSame(['compared' => 9, 'agree' => 9, 'diff' => 0, 'unobservable' => 5], $axes['methods']);
+        self::assertSame(['compared' => 10, 'agree' => 10, 'diff' => 0], $axes['node']);
+        self::assertSame(['compared' => 10, 'agree' => 10, 'diff' => 0], $axes['nodeRoundTrip']);
+        // 11 methods the dump lists (two each of Sale's and Offer's, inherited from Product); the 5 more the
+        // extension finds declare nothing qr-graph lists them by
+        self::assertSame(['compared' => 11, 'agree' => 11, 'diff' => 0, 'unobservable' => 5], $axes['methods']);
         self::assertSame(3, $axes['cacheable']['agree']);
         self::assertSame(2, $axes['cacheableArguments']['agree']);
         self::assertSame(2, $axes['cacheableResponse']['agree']);
@@ -29,13 +29,15 @@ final class ParityFixtureTest extends TestCase
         self::assertSame(1, $axes['httpCache']['agree']);
         // Product's two embeds, Page\Index's, and the two Sale inherits
         self::assertSame(5, $axes['embed']['agree']);
-        self::assertSame(2, $axes['refresh']['agree']);
+        // Product's, and the onPut Sale and Offer inherit
+        self::assertSame(3, $axes['refresh']['agree']);
         self::assertSame(1, $axes['purge']['agree']);
         self::assertSame(1, $axes['collection']['agree']);
         foreach ($axes as $axis) {
             self::assertSame(0, $axis['diff']);
         }
-        self::assertSame(1, $axes['dependsOn']['agree']);
+        // Page\Index's; Product's, which Sale inherits; Offer's own and, overridden, Product's
+        self::assertSame(5, $axes['dependsOn']['agree']);
     }
 
     public function testSummaryNamesWhatNeitherSideHasAndWhatItDoesNotCompare(): void
@@ -44,8 +46,8 @@ final class ParityFixtureTest extends TestCase
 
         self::assertSame(['layout'], $summary['notExercised']);
         self::assertSame([], $summary['notCompared']);
-        self::assertSame(9, $summary['dump']['resources']);
-        self::assertSame(9, $summary['extension']['resources']);
+        self::assertSame(10, $summary['dump']['resources']);
+        self::assertSame(10, $summary['extension']['resources']);
         // the spelling pairs are printed, not only counted
         self::assertSame(
             ['count' => 1, 'examples' => [['app://self/blog-posting', 'app://self/blogPosting']]],
@@ -314,6 +316,22 @@ final class ParityFixtureTest extends TestCase
             },
             [['embed', 'app://self/sale', 'extension_only']],
         ];
+        yield 'an overridden onGet\'s #[DependsOn] only in the extension' => [
+            static function (array $rows): array {
+                unset($rows['app://self/offer']['methods']['onGet']['dependsOn'][1]);
+
+                return $rows;
+            },
+            [['dependsOn', 'app://self/offer', 'extension_only']],
+        ];
+        yield 'an overridden onGet\'s #[DependsOn] only in the dump' => [
+            static function (array $rows): array {
+                $rows['app://self/offer']['methods']['onGet']['dependsOn'][] = ['uri' => 'app://self/sale'];
+
+                return $rows;
+            },
+            [['dependsOn', 'app://self/offer', 'dump_only']],
+        ];
         yield 'an inherited onGet that the dump does not list' => [
             static function (array $rows): array {
                 unset($rows['app://self/sale']['methods']['onGet']);
@@ -324,6 +342,7 @@ final class ParityFixtureTest extends TestCase
                 ['methods', 'app://self/sale', 'extension_only'],
                 ['embed', 'app://self/sale', 'extension_only'],
                 ['embed', 'app://self/sale', 'extension_only'],
+                ['dependsOn', 'app://self/sale', 'extension_only'],
             ],
         ];
         yield 'embed target differs' => [
@@ -458,7 +477,7 @@ final class ParityFixtureTest extends TestCase
             'side' => 'differs',
             'dump' => ['rel' => 'stock', 'template' => 'app://self/product/stock{?id}'],
             'extension' => ['rel' => 'stock', 'template' => 'app://self/product/stock{?code}'],
-            'source' => 'src/Resource/App/Product.php:17',
+            'source' => 'src/Resource/App/Product.php:19',
         ]], $findings);
     }
 
@@ -495,7 +514,7 @@ final class ParityFixtureTest extends TestCase
                 $report['findings'],
             ),
         );
-        self::assertSame(['compared' => 2, 'agree' => 1, 'diff' => 1], $report['summary']['axes']['dependsOn']);
+        self::assertSame(['compared' => 6, 'agree' => 5, 'diff' => 1], $report['summary']['axes']['dependsOn']);
     }
 
     public function testAMissingResourceDoesNotCascadeIntoItsOtherAxes(): void

@@ -42,9 +42,9 @@ final class ExtensionFactsCollectorTest extends TestCase
 
         self::assertSame([], $facts['errors']);
         self::assertSame([], $facts['duplicates']);
-        self::assertCount(9, $facts['resources']);
+        self::assertCount(10, $facts['resources']);
         self::assertSame(
-            [[1, 9], [2, 9], [3, 9], [4, 9], [5, 9], [6, 9], [7, 9], [8, 9], [9, 9]],
+            [[1, 10], [2, 10], [3, 10], [4, 10], [5, 10], [6, 10], [7, 10], [8, 10], [9, 10], [10, 10]],
             $progress,
         );
 
@@ -54,7 +54,7 @@ final class ExtensionFactsCollectorTest extends TestCase
         self::assertSame('src/Resource/App/Product.php', $product['path']);
         self::assertSame(['onGet', 'onPut'], $product['methods']);
         self::assertSame(
-            ['Cacheable', 'Embed', 'Embed', 'Refresh'],
+            ['Cacheable', 'DependsOn', 'Embed', 'Embed', 'Refresh'],
             array_column($product['attributes'], 'name'),
         );
         self::assertSame(['stock', 'list'], array_column($product['relations'], 'rel'));
@@ -64,13 +64,13 @@ final class ExtensionFactsCollectorTest extends TestCase
         );
         // the attributes are the ones `bear/resource/attributes` serialises; an attribute and the relation read from
         // it share the file and the byte offset
-        $embed = $product['attributes'][1];
+        $embed = $product['attributes'][2];
         self::assertSame($embed['byteRange']['start'], $product['relations'][0]['byteOffset']);
         self::assertSame($embed['file'], $product['relations'][0]['file']);
         self::assertSame('src/Resource/App/Product.php', $embed['file']);
         self::assertSame('Acme\\Parity\\Resource\\App\\Product', $embed['declaringClass']);
         self::assertSame('BEAR\\Resource\\Annotation\\Embed', $embed['fqn']);
-        self::assertSame(15, $embed['line']);
+        self::assertSame(16, $embed['line']);
         self::assertSame('src/Resource/App/BlogPosting.php', $byUri['app://self/blogPosting']['path']);
         // a class that declares nothing of its own has its parent's methods, declared in the parent's file
         $sale = $byUri['app://self/sale'];
