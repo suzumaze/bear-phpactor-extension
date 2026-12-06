@@ -33,14 +33,14 @@ final class ParityFixtureTest extends TestCase
         foreach ($axes as $axis) {
             self::assertSame(0, $axis['diff']);
         }
-        self::assertArrayNotHasKey('dependsOn', $axes, 'the extension does not report #[DependsOn]');
+        self::assertSame(1, $axes['dependsOn']['agree']);
     }
 
     public function testSummaryNamesWhatNeitherSideHasAndWhatItDoesNotCompare(): void
     {
         $summary = FixtureReports::report()['summary'];
 
-        self::assertSame(['layout', 'dependsOn'], $summary['notExercised']);
+        self::assertSame(['layout'], $summary['notExercised']);
         self::assertSame([], $summary['notCompared']);
         self::assertSame(9, $summary['dump']['resources']);
         self::assertSame(9, $summary['extension']['resources']);
@@ -453,7 +453,6 @@ final class ParityFixtureTest extends TestCase
     public function testDumpFieldsTheExtensionDoesNotReportAreCountedNotCompared(): void
     {
         $report = FixtureReports::report(static function (array $rows): array {
-            $rows['page://self/index']['methods']['onGet']['dependsOn'] = [['uri' => 'app://self/products']];
             $rows['page://self/donut']['layout'] = [
                 'name' => 'FooLayout',
                 'class' => 'X',
@@ -465,8 +464,26 @@ final class ParityFixtureTest extends TestCase
         });
 
         self::assertSame([], $report['findings']);
-        self::assertSame(['layout' => 1, 'dependsOn' => 1], (array) $report['summary']['notCompared']);
+        self::assertSame(['layout' => 1], (array) $report['summary']['notCompared']);
         self::assertSame([], $report['summary']['notExercised']);
+    }
+
+    public function testADependsOnTheDumpHasAndTheExtensionDoesNotIsAFinding(): void
+    {
+        $report = FixtureReports::report(static function (array $rows): array {
+            $rows['page://self/index']['methods']['onGet']['dependsOn'][] = ['uri' => 'app://self/sale'];
+
+            return $rows;
+        });
+
+        self::assertSame(
+            [['dependsOn', 'page://self/index', 'dump_only', ['method' => 'onGet', 'uri' => 'app://self/sale']]],
+            array_map(
+                static fn (array $f): array => [$f['axis'], $f['uri'], $f['side'], $f['dump']],
+                $report['findings'],
+            ),
+        );
+        self::assertSame(['compared' => 2, 'agree' => 1, 'diff' => 1], $report['summary']['axes']['dependsOn']);
     }
 
     public function testAMissingResourceDoesNotCascadeIntoItsOtherAxes(): void

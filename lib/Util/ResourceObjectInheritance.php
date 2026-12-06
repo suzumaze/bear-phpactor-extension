@@ -31,6 +31,9 @@ final class ResourceObjectInheritance
     /** @var array<string, bool> 完全修飾名 → リソースか (メモ化) */
     private array $memo = [];
 
+    /** @var list<string>|null */
+    private ?array $sortedPrefixes = null;
+
     /**
      * @param array<string, list<string>> $psr4 psr-4プレフィックス → ディレクトリ一覧
      */
@@ -85,7 +88,12 @@ final class ResourceObjectInheritance
             return false;
         }
         $class = PhpClassDeclaration::find($file, $this->parser);
-        if ($class === null || $class->classBaseClause === null || $class->classBaseClause->baseClass === null) {
+        if (
+            $class === null
+            || !self::declares($class, $fqn)
+            || $class->classBaseClause === null
+            || $class->classBaseClause->baseClass === null
+        ) {
             return false;
         }
         $parent = $class->classBaseClause->baseClass->getResolvedName();
@@ -103,49 +111,70 @@ final class ResourceObjectInheritance
      *
      * リンクをたどる問い合わせ (Semantic\Resource\Link) が、継承元のクラスのファイルを
      * 探すために使う。
+     *
+     * Composer と同じく、前方一致するプレフィックスを長い順にすべて試し、最初に存在した
+     * ファイルを返す。autoload-dev の `App\Resource\Page\ => tests/Fake/Resource/Page` が、
+     * `App\ => src/` の下にある本物の親クラスを隠してしまわないようにするため。
+     * 見つけたファイルがそのクラスを宣言しているかは確かめない (Composer も include して
+     * から class_exists で気づく)。確かめたい呼び出し側は {@see self::declares()} を使う。
      */
     public function fileForFqn(string $fqn): ?string
     {
-        // PSR-4 は最も深く一致するプレフィックスを採る。
-        $bestPrefix = null;
-        $bestLen = -1;
-        foreach ($this->psr4 as $prefix => $dirs) {
-            if (!str_starts_with($fqn, $prefix) || strlen($prefix) <= $bestLen) {
-                continue;
-            }
-            $bestLen = strlen($prefix);
-            $bestPrefix = $prefix;
-        }
-        if ($bestPrefix === null) {
-            return null;
-        }
-
-        $relative = substr($fqn, strlen($bestPrefix));
         $canonicalRoot = realpath($this->root);
         if ($canonicalRoot === false) {
             return null;
         }
-        foreach ($this->psr4[$bestPrefix] as $dir) {
-            $base = PathGuard::isAbsolutePath($dir) ? $dir : $this->root . '/' . $dir;
-            $canonicalBase = realpath($base);
-            if ($canonicalBase === false || !$this->contains($canonicalRoot, $canonicalBase)) {
+        foreach ($this->prefixesLongestFirst() as $prefix) {
+            if (!str_starts_with($fqn, $prefix)) {
                 continue;
             }
-            $file = PathGuard::resolveInside($canonicalBase, str_replace('\\', '/', $relative) . '.php');
-            if ($file === null) {
-                continue;
-            }
-            $canonicalFile = realpath($file);
-            if (
-                $canonicalFile !== false
-                && is_file($canonicalFile)
-                && $this->contains($canonicalRoot, $canonicalFile)
-            ) {
-                return $canonicalFile;
+            $relative = substr($fqn, strlen($prefix));
+            foreach ($this->psr4[$prefix] as $dir) {
+                $base = PathGuard::isAbsolutePath($dir) ? $dir : $this->root . '/' . $dir;
+                $canonicalBase = realpath($base);
+                if ($canonicalBase === false || !$this->contains($canonicalRoot, $canonicalBase)) {
+                    continue;
+                }
+                $file = PathGuard::resolveInside($canonicalBase, str_replace('\\', '/', $relative) . '.php');
+                if ($file === null) {
+                    continue;
+                }
+                $canonicalFile = realpath($file);
+                if (
+                    $canonicalFile !== false
+                    && is_file($canonicalFile)
+                    && $this->contains($canonicalRoot, $canonicalFile)
+                ) {
+                    return $canonicalFile;
+                }
             }
         }
 
         return null;
+    }
+
+    /**
+     * 構文解析したクラスが、探していた完全修飾名のものか。PHP のクラス名は大文字小文字を区別しない。
+     */
+    public static function declares(ClassDeclaration $class, string $fqn): bool
+    {
+        return strcasecmp(ltrim((string) $class->getNamespacedName(), '\\'), ltrim($fqn, '\\')) === 0;
+    }
+
+    /** @return list<string> psr-4 プレフィックスを長い順に (同じ長さは対応表の順) */
+    private function prefixesLongestFirst(): array
+    {
+        if ($this->sortedPrefixes === null) {
+            $prefixes = array_map('strval', array_keys($this->psr4));
+            $order = array_flip($prefixes);
+            usort(
+                $prefixes,
+                static fn (string $a, string $b): int => [strlen($b), $order[$a]] <=> [strlen($a), $order[$b]],
+            );
+            $this->sortedPrefixes = $prefixes;
+        }
+
+        return $this->sortedPrefixes;
     }
 
     private function contains(string $root, string $path): bool

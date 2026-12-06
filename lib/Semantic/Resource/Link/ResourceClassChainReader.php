@@ -66,7 +66,7 @@ final class ResourceClassChainReader
                 break;
             }
             $file = isset($visited[$parent]) ? null : $this->inheritance->fileForFqn($parent);
-            $class = $file === null ? null : $this->read($file, $parent);
+            $class = $file === null ? null : $this->read($file, $parent, true);
             if ($class === null) {
                 $parentNotRead = true;
             }
@@ -88,7 +88,10 @@ final class ResourceClassChainReader
         return $files;
     }
 
-    private function read(string $file, string $fqn): ?ChainClass
+    /**
+     * @param bool $mustDeclare the file was found for this name, so it has to declare that class
+     */
+    private function read(string $file, string $fqn, bool $mustDeclare = false): ?ChainClass
     {
         $path = $this->workspace->accessPolicy()->inspectExisting($file);
         if ($path->value === null) {
@@ -106,6 +109,11 @@ final class ResourceClassChainReader
         $declaration = PhpClassDeclaration::findInSource($source, $key, $this->parser);
         if (!$declaration instanceof ClassDeclaration) {
             return $this->classes[$key] = null;
+        }
+        if ($mustDeclare && !ResourceObjectInheritance::declares($declaration, $fqn)) {
+            // The file stands where PSR-4 says the class is, yet declares another one. Not cached by file: the
+            // same file read for its own name below is fine.
+            return null;
         }
         $this->files[$path->value->relative] = true;
 

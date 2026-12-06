@@ -7,4 +7,4 @@
 {"uri":"page://self/contact","source":"src/Resource/Page/Contact.php:12"}
 {"uri":"page://self/donut","source":"src/Resource/Page/Donut.php:11","donutCache":true}
 {"uri":"page://self/feed","source":"src/Resource/Page/Feed.php:10","methods":{"onGet":{"source":"src/Resource/Page/Feed.php:13","cacheableResponse":true},"onPost":{"source":"src/Resource/Page/Feed.php:18","purge":[{"uri":"page://self/feed","implicit":"onGet"}]}}}
-{"uri":"page://self/index","source":"src/Resource/Page/Index.php:12","cacheableResponse":true,"methods":{"onGet":{"source":"src/Resource/Page/Index.php:15","embed":[{"rel":"product","uri":"app://self/product","template":"app://self/product{?code}"}]}}}
+{"uri":"page://self/index","source":"src/Resource/Page/Index.php:12","cacheableResponse":true,"methods":{"onGet":{"source":"src/Resource/Page/Index.php:15","embed":[{"rel":"product","uri":"app://self/product","template":"app://self/product{?code}"}],"dependsOn":[{"uri":"app://self/products"}]}}}

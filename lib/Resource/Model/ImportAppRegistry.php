@@ -137,10 +137,19 @@ final class ImportAppRegistry
             return null;
         }
 
-        foreach ($found['psr4'] as $prefix => $dirs) {
+        // Composer tries every matching prefix, longest first: a shorter prefix still serves a class the longer
+        // one lacks.
+        $prefixes = array_map('strval', array_keys($found['psr4']));
+        $order = array_flip($prefixes);
+        usort(
+            $prefixes,
+            static fn (string $a, string $b): int => [strlen($b), $order[$a]] <=> [strlen($a), $order[$b]],
+        );
+        foreach ($prefixes as $prefix) {
             if (!str_starts_with($fqn, $prefix)) {
                 continue;
             }
+            $dirs = $found['psr4'][$prefix];
 
             $relative = substr($fqn, strlen($prefix));
             foreach ($dirs as $dir) {

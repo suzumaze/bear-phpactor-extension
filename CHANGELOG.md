@@ -30,6 +30,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a `#[Purge]` on a method that is not a write method or a `#[DependsOn]` on a class is reported
   but has no effect in 1.21. Which cache entries a write invalidates is left to
   `qr-graph impact --json` of `bear/query-repository-graph`.
+- A class whose parent is found under a shorter PSR-4 prefix is read again. The class lookup took only the
+  single longest matching prefix of `composer.json`, so an `autoload-dev` entry such as
+  `App\Resource\Page\ => tests/Fake/Resource/Page` hid the real parent in `src/Resource/Page` (listed
+  under `App\ => src/`), and a page extending it was not recognised as a Resource. Every matching prefix is
+  tried, longest first, and the first existing file wins, as Composer's autoloader does; a file found for a
+  parent has to declare that class.
 
 ## [0.3.14] - 2026-12-03
 

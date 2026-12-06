@@ -19,10 +19,11 @@ final class ExtensionFactsCollectorTest extends TestCase
     {
         $supported = ExtensionFactsCollector::supportedAttributes();
 
-        foreach (['Cacheable', 'CacheableResponse', 'DonutCache', 'Embed', 'Link', 'Purge', 'Refresh'] as $name) {
+        foreach (
+            ['Cacheable', 'CacheableResponse', 'DependsOn', 'DonutCache', 'Embed', 'Link', 'Purge', 'Refresh'] as $name
+        ) {
             self::assertContains($name, $supported);
         }
-        self::assertNotContains('DependsOn', $supported, 'the check treats #[DependsOn] as not reported');
     }
 
     public function testCollectsEveryResourceWithItsMethodsAttributesAndRelations(): void

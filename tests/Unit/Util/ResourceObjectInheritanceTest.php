@@ -146,4 +146,93 @@ final class ResourceObjectInheritanceTest extends TestCase
             rmdir($temporaryRoot);
         }
     }
+
+    public function testAShorterPrefixServesAClassTheLongerPrefixLacks(): void
+    {
+        // autoload `Acme\ => src/` and autoload-dev `Acme\Resource\Page\ => tests/Fake/Resource/Page`: the real
+        // parent sits under src/ and the dev directory does not have it. Composer falls through; so must we.
+        $root = $this->temporaryProject([
+            'src/Resource/Page/Base.php' => 'namespace Acme\Resource\Page;'
+                . ' abstract class Base extends \BEAR\Resource\ResourceObject {}',
+            'tests/Fake/Resource/Page/Other.php' => 'namespace Acme\Resource\Page; class Other {}',
+        ]);
+        $psr4 = ['Acme\\' => ['src'], 'Acme\\Resource\\Page\\' => ['tests/Fake/Resource/Page']];
+        $inheritance = new ResourceObjectInheritance($root, $psr4);
+
+        self::assertSame(
+            (string) realpath($root . '/src/Resource/Page/Base.php'),
+            $inheritance->fileForFqn('Acme\\Resource\\Page\\Base'),
+        );
+        $class = PhpClassDeclaration::findInSource(
+            '<?php namespace Acme\Resource\Page; class Child extends Base {}',
+        );
+        self::assertNotNull($class);
+        self::assertTrue($inheritance->extendsResourceObject($class));
+    }
+
+    public function testTheLongestPrefixWinsWhenTheClassIsInBothDirectories(): void
+    {
+        $root = $this->temporaryProject([
+            'src/Resource/Page/Base.php' => 'namespace Acme\Resource\Page;'
+                . ' abstract class Base extends \BEAR\Resource\ResourceObject {}',
+            'tests/Fake/Resource/Page/Base.php' => 'namespace Acme\Resource\Page; class Base {}',
+        ]);
+        // The order of the map is the opposite of the match order, so the sort is what decides.
+        $psr4 = ['Acme\\Resource\\Page\\' => ['tests/Fake/Resource/Page'], 'Acme\\' => ['src']];
+        $inheritance = new ResourceObjectInheritance($root, $psr4);
+
+        self::assertSame(
+            (string) realpath($root . '/tests/Fake/Resource/Page/Base.php'),
+            $inheritance->fileForFqn('Acme\\Resource\\Page\\Base'),
+        );
+        $class = PhpClassDeclaration::findInSource(
+            '<?php namespace Acme\Resource\Page; class Child extends Base {}',
+        );
+        self::assertNotNull($class);
+        self::assertFalse($inheritance->extendsResourceObject($class), 'the longer prefix hides the src/ class');
+    }
+
+    public function testAFileThatDeclaresAnotherClassIsNotTheParent(): void
+    {
+        $root = $this->temporaryProject([
+            'src/Wrong.php' => 'namespace Acme; class Elsewhere extends \BEAR\Resource\ResourceObject {}',
+        ]);
+        $inheritance = new ResourceObjectInheritance($root, ['Acme\\' => ['src']]);
+        $class = PhpClassDeclaration::findInSource('<?php namespace Acme; class Child extends Wrong {}');
+        self::assertNotNull($class);
+
+        self::assertFalse($inheritance->extendsResourceObject($class));
+    }
+
+    /** @var list<string> */
+    private array $temporaryRoots = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->temporaryRoots as $root) {
+            $items = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST,
+            );
+            foreach ($items as $item) {
+                $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+            }
+            rmdir($root);
+        }
+        $this->temporaryRoots = [];
+    }
+
+    /** @param array<string,string> $files relative path => PHP source after `<?php` */
+    private function temporaryProject(array $files): string
+    {
+        $root = sys_get_temp_dir() . '/bear-lsp-psr4-' . bin2hex(random_bytes(4));
+        foreach ($files as $path => $source) {
+            $file = $root . '/' . $path;
+            self::assertTrue(is_dir(dirname($file)) || mkdir(dirname($file), 0777, true));
+            file_put_contents($file, "<?php\n" . $source . "\n");
+        }
+        $this->temporaryRoots[] = $root;
+
+        return $root;
+    }
 }
