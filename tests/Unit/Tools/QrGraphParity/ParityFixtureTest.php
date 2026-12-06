@@ -27,8 +27,8 @@ final class ParityFixtureTest extends TestCase
         self::assertSame(2, $axes['cacheableResponse']['agree']);
         self::assertSame(1, $axes['donutCache']['agree']);
         self::assertSame(1, $axes['httpCache']['agree']);
-        // Product's two embeds, Page\Index's, and the two Sale inherits
-        self::assertSame(5, $axes['embed']['agree']);
+        // Product's two embeds, Page\Index's two (one written with a constant), and the two Sale inherits
+        self::assertSame(6, $axes['embed']['agree']);
         // Product's, and the onPut Sale and Offer inherit
         self::assertSame(3, $axes['refresh']['agree']);
         self::assertSame(1, $axes['purge']['agree']);
@@ -36,8 +36,9 @@ final class ParityFixtureTest extends TestCase
         foreach ($axes as $axis) {
             self::assertSame(0, $axis['diff']);
         }
-        // Page\Index's; Product's, which Sale inherits; Offer's own and, overridden, Product's
-        self::assertSame(5, $axes['dependsOn']['agree']);
+        // Page\Index's two (one written with a constant); Product's, which Sale inherits; Offer's own and,
+        // overridden, Product's
+        self::assertSame(6, $axes['dependsOn']['agree']);
         // Page\Index's layout, whose two parts are not in its onGet() embed: neither in the dump nor here
         self::assertSame(['compared' => 1, 'agree' => 1, 'diff' => 0], $axes['layout']);
     }
@@ -426,6 +427,49 @@ final class ParityFixtureTest extends TestCase
             },
             [['layout', 'page://self/index', 'differs']],
         ];
+        yield 'embed written with a constant: the evaluated template differs' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['methods']['onGet']['embed'][1]['template'] = 'app://self/product/stock';
+
+                return $rows;
+            },
+            [['embed', 'page://self/index', 'differs']],
+        ];
+        yield 'embed written with a constant: the evaluated target differs' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['methods']['onGet']['embed'][1]['uri'] = 'app://self/products';
+
+                return $rows;
+            },
+            [['embed', 'page://self/index', 'differs']],
+        ];
+        yield 'embed written with a constant only in the extension' => [
+            static function (array $rows): array {
+                array_pop($rows['page://self/index']['methods']['onGet']['embed']);
+
+                return $rows;
+            },
+            [['embed', 'page://self/index', 'extension_only']],
+        ];
+        yield 'dependsOn written with a constant only in the extension' => [
+            static function (array $rows): array {
+                array_pop($rows['page://self/index']['methods']['onGet']['dependsOn']);
+
+                return $rows;
+            },
+            [['dependsOn', 'page://self/index', 'extension_only']],
+        ];
+        yield 'dependsOn written with a constant differs from the dump' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['methods']['onGet']['dependsOn'][1]['uri'] = 'app://self/offer';
+
+                return $rows;
+            },
+            [
+                ['dependsOn', 'page://self/index', 'dump_only'],
+                ['dependsOn', 'page://self/index', 'extension_only'],
+            ],
+        ];
         yield 'embed target differs' => [
             static function (array $rows): array {
                 $rows['app://self/product']['methods']['onGet']['embed'][0]['uri'] = 'app://self/products';
@@ -629,7 +673,7 @@ final class ParityFixtureTest extends TestCase
                 $report['findings'],
             ),
         );
-        self::assertSame(['compared' => 6, 'agree' => 5, 'diff' => 1], $report['summary']['axes']['dependsOn']);
+        self::assertSame(['compared' => 7, 'agree' => 6, 'diff' => 1], $report['summary']['axes']['dependsOn']);
     }
 
     public function testAMissingResourceDoesNotCascadeIntoItsOtherAxes(): void

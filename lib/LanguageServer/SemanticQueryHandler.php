@@ -1416,7 +1416,7 @@ final class SemanticQueryHandler implements Handler
             ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
             // `layout`: a part of the Resource's layout, written in the layout class's file
             ...($relation->origin === null ? [] : ['origin' => $relation->origin]),
-            // the target (or rel, or method) is an expression of constants that was evaluated, to `template`
+            // `src` or `href` is an expression of constants that was evaluated, to `template`
             ...($relation->resolvedFrom === null ? [] : ['resolvedFrom' => $relation->resolvedFrom]),
             ...($relation->template === null ? [] : ['template' => $relation->template]),
         ];

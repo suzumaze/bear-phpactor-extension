@@ -38,7 +38,8 @@ use function Amp\Promise\wait;
  * method the Resource inherits that is the parent's file, so a declaration is identified by file and offset together.
  *
  * @phpstan-type AttributeFacts array{target:string,method:?string,name:string,fqn:string,
- *     arguments:list<array{name:?string,type:string,value:mixed}>,byteRange:array{start:int,end:int},
+ *     arguments:list<array{name:?string,type:string,value:mixed,evaluated?:array{value:string,resolvedFrom:string},
+ *     detail?:string,expression?:string}>,byteRange:array{start:int,end:int},
  *     file:string,line:int,declaringClass:string,origin?:string}
  * @phpstan-type RelationFacts array{kind:string,rel:string,method:string,targetUri:?string,file:string,
  *     byteOffset:int,line:int,origin?:?string}

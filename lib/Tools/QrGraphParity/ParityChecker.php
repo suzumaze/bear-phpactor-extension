@@ -46,12 +46,14 @@ final class ParityChecker
         'httpCache' => '#[HttpCache] on the class against the dump field; the value is not compared, and '
             . '#[NoHttpCache], which the dump also reports there, is not reported by the extension',
         'embed' => 'the target is the extension\'s own resolution; the template is compared only when src is '
-            . 'written by name as a full URI',
-        'refresh' => 'compared on the written uri argument (by name, a full URI); the extension does not resolve it',
-        'purge' => 'compared on the written uri argument (by name, a full URI); the extension does not resolve it',
+            . 'written by name as a full URI, or as constants the extension evaluated to one',
+        'refresh' => 'compared on the written uri argument (by name, a full URI, or constants evaluated to one); '
+            . 'the extension does not resolve it',
+        'purge' => 'compared on the written uri argument (by name, a full URI, or constants evaluated to one); '
+            . 'the extension does not resolve it',
         'collection' => 'the target is the extension\'s own resolution of the onGet #[Link(rel: \'collection\')]',
-        'dependsOn' => 'onGet only; compared on the written uri argument (by name, a full URI); the extension '
-            . 'does not resolve it',
+        'dependsOn' => 'onGet only; compared on the written uri argument (by name, a full URI, or constants '
+            . 'evaluated to one); the extension does not resolve it',
         'layout' => 'the class attribute extending AbstractResourceLayout: its class, its name and the rel and '
             . 'target of each part of EMBED, in order (parts are not under embed, in the dump or here); the '
             . 'extension finds it on a resource with an onGet() only, as qr-graph does, and a layout it cannot '

@@ -560,7 +560,8 @@ A `#[Link]` or `#[Embed]` whose target is not a literal URI is not left out sile
 `relationsOutCoverage.unresolved` lists it with `kind`, `rel`, `sourceMethod`, the
 `argument` (`src` or `href`), a `reason`, the source `expression` cut to 200 characters,
 `sourcePath`, `byteOffset` and `line`; `unresolvedTotal` counts them. The reason is
-`not_literal` for an expression such as `self::BASE . '/item{?id}'`, `missing` when there is
+`not_literal` for an expression that cannot be evaluated, such as `$base . '/item{?id}'` or a global
+constant (`detail` says what stopped it, as described below), `missing` when there is
 no target argument (no `expression` then), and `invalid_uri` for a string that is not a
 Resource URI or climbs out with `..`. An unresolved embed's `rel` still counts in
 `embedReplacements`. `bear/resource/incomingRelations` and `relationsIn` return the same items
@@ -680,8 +681,10 @@ attributes and attributes on public Resource `on*` methods are returned with tar
 method name, FQN, saved-file byte range, and source-order arguments. Static strings,
 numbers, booleans, and `null` are typed explicitly; a `null` literal arrives as
 `{type: "null"}` with no `value`. Expressions, constants, calls, and over-limit strings
-are returned as `{type: "dynamic"}` with no `value` rather than evaluated or guessed.
-Application PHP is never loaded or executed.
+are returned as `{type: "dynamic"}` with no `value` rather than guessed. The one exception is the argument that
+names a URI (`src`, `href` or `uri`), written as an expression of constants: it stays `dynamic` and also carries
+`evaluated` (the string it evaluates to), `detail` (why it could not be evaluated) and the `expression` it was read
+from, as described below. Application PHP is never loaded or executed.
 
 Both attribute requests return `argumentPolicy: {source: "explicit_only",
 constructorDefaultsExpanded: false}`. An omitted argument therefore means only that it
@@ -757,7 +760,9 @@ is the `rel` that a part and an `#[Embed]` of the effective `onGet()`, inherited
 attribute is a layout is known only by reading its class: an attribute whose class (or a parent of it) cannot be
 read is listed in `classAttributesNotRead`, never taken for "not a layout". The attributes this extension reads
 itself (the allowlist above) and PHP's own are not looked up. `bear/project/diagnostics` reports a missing
-target of a part once, at its entry in the layout's file, however many Resources use the layout.
+target of a part once, at its entry in the layout's file, however many Resources use the layout. Only `src`,
+`href` and `uri` are evaluated: a `rel` written as a constant is not, so `rel_in_layout_and_method` does not see an
+`#[Embed]` whose `rel` is one.
 
 `bear/contract/compare` compares exact name presence and deliberately does not claim
 type compatibility, semantic equivalence, or behavioral compatibility. For
