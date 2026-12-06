@@ -246,6 +246,28 @@ PHP,
         );
     }
 
+    public function testEveryDeclarationSaysWhichFileAndClassItIsWrittenIn(): void
+    {
+        $result = (new ResourceFactsQuery())->describeInWorkspace($this->workspace(), 'app://self/dashboard');
+
+        self::assertInstanceOf(ResourceFacts::class, $result->value);
+        $source = (string) file_get_contents($this->workspace . '/src/Resource/App/Dashboard.php');
+        foreach ($result->value->attributes as $attribute) {
+            self::assertSame('src/Resource/App/Dashboard.php', $attribute->file);
+            self::assertSame('Acme\\App\\Resource\\App\\Dashboard', $attribute->declaringClass);
+            self::assertSame(substr_count($source, "\n", 0, $attribute->byteStart) + 1, $attribute->line);
+            self::assertNull($attribute->origin);
+        }
+        foreach ($result->value->methods as $method) {
+            self::assertSame('Acme\\App\\Resource\\App\\Dashboard', $method->declaringClass);
+            self::assertSame('src/Resource/App/Dashboard.php', $method->file);
+        }
+        foreach ($result->value->outgoingRelations as $relation) {
+            self::assertSame($this->workspaceRealpath() . '/src/Resource/App/Dashboard.php', $relation->sourceFile);
+            self::assertSame('Acme\\App\\Resource\\App\\Dashboard', $relation->declaringClass);
+        }
+    }
+
     public function testIgnoresClassAttributesAndUnsupportedDynamicTargets(): void
     {
         $file = $this->workspace . '/src/Resource/App/Dashboard.php';
@@ -686,6 +708,11 @@ PHP,
         usort($rows, static fn (array $a, array $b): int => [$a[1], $a[0]] <=> [$b[1], $b[0]]);
 
         return $rows;
+    }
+
+    private function workspaceRealpath(): string
+    {
+        return (string) realpath($this->workspace);
     }
 
     private function workspace(): WorkspaceContext

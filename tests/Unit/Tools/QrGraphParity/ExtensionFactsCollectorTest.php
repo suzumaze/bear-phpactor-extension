@@ -62,10 +62,13 @@ final class ExtensionFactsCollectorTest extends TestCase
             ['app://self/product/stock', 'app://self/products'],
             array_column($product['relations'], 'targetUri'),
         );
-        // the attributes are the ones `bear/resource/attributes` serialises, with the line added; an attribute and
-        // the relation read from it share a byte offset
+        // the attributes are the ones `bear/resource/attributes` serialises; an attribute and the relation read from
+        // it share the file and the byte offset
         $embed = $product['attributes'][1];
         self::assertSame($embed['byteRange']['start'], $product['relations'][0]['byteOffset']);
+        self::assertSame($embed['file'], $product['relations'][0]['file']);
+        self::assertSame('src/Resource/App/Product.php', $embed['file']);
+        self::assertSame('Acme\\Parity\\Resource\\App\\Product', $embed['declaringClass']);
         self::assertSame('BEAR\\Resource\\Annotation\\Embed', $embed['fqn']);
         self::assertSame(15, $embed['line']);
         self::assertSame('src/Resource/App/BlogPosting.php', $byUri['app://self/blogPosting']['path']);
@@ -83,13 +86,6 @@ final class ExtensionFactsCollectorTest extends TestCase
         $facts = (new ExtensionFactsCollector($handler, $root, null, $query))->collect();
         $product = array_column($facts['resources'], null, 'uri')['app://self/product'];
 
-        self::assertSame(
-            $served,
-            array_map(static function (array $attribute): array {
-                unset($attribute['line']);
-
-                return $attribute;
-            }, $product['attributes']),
-        );
+        self::assertSame($served, $product['attributes']);
     }
 }

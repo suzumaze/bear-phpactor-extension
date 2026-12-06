@@ -8,7 +8,8 @@ namespace Suzumaze\BearPhpactor\Tools\QrGraphParity;
  * What the extension reports, read as the same declarations DumpProjection reads from the dump.
  *
  * Only the extension's own output is used. Where it resolved a value, that value is compared: the target of an
- * `#[Embed]` or of a `#[Link(rel: 'collection')]` (`relationsOut`, paired with its attribute by byte offset).
+ * `#[Embed]` or of a `#[Link(rel: 'collection')]` (`relationsOut`, paired with its attribute by file and byte
+ * offset: an inherited method's attribute is in the parent's file, whose offsets are not the resource's).
  * Where it only gives the arguments as written (`#[Refresh]`, `#[Purge]`, `#[DependsOn]`, an embed's `src`), the
  * argument is read by name, as a literal full URI, and compared as written. A positional, non-literal or
  * path-only one is not comparable: this class holds no constructor positions and no URI-qualifying rule of its own.
@@ -51,8 +52,10 @@ final class ExtensionProjection
         $uri = (string) $resource['uri'];
         $class = (string) $resource['fqn'];
         $path = (string) ($resource['path'] ?? '');
-        $at = static fn (int $line = 0): string => $line > 0 ? $path . ':' . $line : $path;
-        $state['facts'][] = new Fact('node', $class, $uri, '', ['uri' => $uri, 'path' => $path], $at());
+        $at = static fn (int $line = 0, ?string $file = null): string => $line > 0
+            ? ($file ?? $path) . ':' . $line
+            : ($file ?? $path);
+        $state['facts'][] = new Fact('node', $class, $uri, '', ['uri' => $uri, 'path' => $path], $path);
 
         $attributes = $resource['attributes'];
         $byOffset = $this->relations($resource);
@@ -74,7 +77,7 @@ final class ExtensionProjection
         $hasOnGet = isset($methods['onget']);
         foreach ($methods as $lower => $name) {
             $listed = isset($declares[$lower]) || (in_array($lower, self::WRITE, true) && $hasOnGet);
-            $state['facts'][] = new Fact('methods', $class, $uri, $lower, ['method' => $name], $at(), !$listed);
+            $state['facts'][] = new Fact('methods', $class, $uri, $lower, ['method' => $name], $path, !$listed);
         }
         $withoutWrites = array_intersect(array_keys($methods), self::WRITE) === [];
 
@@ -82,7 +85,7 @@ final class ExtensionProjection
         $classHttpCache = false;
         foreach ($attributes as $attribute) {
             $name = $attribute['name'];
-            $line = $at($attribute['line']);
+            $line = $at($attribute['line'], $attribute['file'] ?? null);
             $method = (string) $attribute['method'];
             $lower = strtolower($method);
             if ($attribute['target'] === 'class') {
@@ -154,20 +157,21 @@ final class ExtensionProjection
 
     /**
      * @param array<string,mixed> $resource
-     * @return array<string,array{rel:string,target:?string,reason:?string}> `kind|byteOffset` => what was resolved
+     * @return array<string,array{rel:string,target:?string,reason:?string}> `kind|file|byteOffset` => what was
+     *     resolved
      */
     private function relations(array $resource): array
     {
         $byOffset = [];
         foreach ($resource['relations'] as $relation) {
-            $byOffset[$relation['kind'] . '|' . $relation['byteOffset']] = [
+            $byOffset[$this->relationKey($relation['kind'], $relation['file'], $relation['byteOffset'])] = [
                 'rel' => $relation['rel'],
                 'target' => $relation['targetUri'],
                 'reason' => null,
             ];
         }
         foreach ($resource['unresolved'] as $relation) {
-            $byOffset[$relation['kind'] . '|' . $relation['byteOffset']] = [
+            $byOffset[$this->relationKey($relation['kind'], $relation['file'], $relation['byteOffset'])] = [
                 'rel' => $relation['rel'],
                 'target' => null,
                 'reason' => $relation['reason'],
@@ -175,6 +179,11 @@ final class ExtensionProjection
         }
 
         return $byOffset;
+    }
+
+    private function relationKey(string $kind, string $file, int $byteOffset): string
+    {
+        return $kind . '|' . $file . '|' . $byteOffset;
     }
 
     /**
@@ -192,7 +201,8 @@ final class ExtensionProjection
         string $line,
         array &$state,
     ): Fact {
-        $resolved = $byOffset['embed|' . $attribute['byteRange']['start']] ?? null;
+        $key = $this->relationKey('embed', $attribute['file'], $attribute['byteRange']['start']);
+        $resolved = $byOffset[$key] ?? null;
         $rel = $resolved['rel'] ?? $this->literal($this->named($attribute['arguments'], 'rel')) ?? '';
         $method = (string) $attribute['method'];
         [$template, $reason] = $this->writtenUri($attribute['arguments'], 'src');
@@ -260,7 +270,7 @@ final class ExtensionProjection
         callable $identity,
         array &$state,
     ): void {
-        $resolved = $byOffset['link|' . $attribute['byteRange']['start']] ?? null;
+        $resolved = $byOffset[$this->relationKey('link', $attribute['file'], $attribute['byteRange']['start'])] ?? null;
         if (strtolower((string) $attribute['method']) !== 'onget' || ($resolved['rel'] ?? null) !== 'collection') {
             return;
         }

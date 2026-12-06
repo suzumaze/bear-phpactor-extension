@@ -19,6 +19,8 @@ final readonly class ResourceRelationFact
         public int $byteOffset,
         /** 1-based line of $byteOffset */
         public int $line,
+        /** The class that declares the attribute: the Resource, or the ancestor whose method it is inherited from */
+        public string $declaringClass = '',
     ) {
     }
 }

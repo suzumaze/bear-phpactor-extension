@@ -1315,6 +1315,7 @@ final class SemanticQueryHandler implements Handler
             'sourcePath' => $this->relativePath($relation->sourceFile),
             'byteOffset' => $relation->byteOffset,
             'line' => $relation->line,
+            ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
         ];
     }
 
@@ -1331,6 +1332,7 @@ final class SemanticQueryHandler implements Handler
             'sourcePath' => $this->relativePath($relation->sourceFile),
             'byteOffset' => $relation->byteOffset,
             'line' => $relation->line,
+            ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
         ];
     }
 
@@ -1354,6 +1356,11 @@ final class SemanticQueryHandler implements Handler
                 'start' => $attribute->byteStart,
                 'end' => $attribute->byteEnd,
             ],
+            // The byte range and line are in this file: the Resource's own, or the parent's of an inherited method.
+            'file' => $attribute->file,
+            'line' => $attribute->line,
+            'declaringClass' => $attribute->declaringClass,
+            ...($attribute->origin === null ? [] : ['origin' => $attribute->origin]),
         ];
     }
 

@@ -36,6 +36,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   under `App\ => src/`), and a page extending it was not recognised as a Resource. Every matching prefix is
   tried, longest first, and the first existing file wins, as Composer's autoloader does; a file found for a
   parent has to declare that class.
+- Each attribute of `bear/resource/attributes` and `bear/resource/attributeIndex` now says where it is written:
+  `file` (workspace-relative), `line` and `declaringClass`; the `byteRange` is an offset in that `file`. A
+  relation of `bear/resource/describe` (`relationsOut`, `relationsOutCoverage.unresolved`) carries its
+  `declaringClass` next to the `sourcePath` and `byteOffset` it already had. Both are the Resource's own file and
+  class until the Resource inherits methods (see below). `tools/qr-graph-parity.php` pairs an `#[Embed]` or
+  `#[Link]` with its relation by file and offset, no longer by offset alone.
 
 ## [0.3.14] - 2026-12-03
 

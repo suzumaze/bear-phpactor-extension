@@ -33,11 +33,16 @@ use function Amp\Promise\wait;
  *   duplicates[]         a class the list names under a second URI: uri, of
  *   errors[]             a resource a request failed for: uri, stage, status
  *
+ * Every declaration carries the workspace-relative `file` it is written in and its byte offset or range there: for a
+ * method the Resource inherits that is the parent's file, so a declaration is identified by file and offset together.
+ *
  * @phpstan-type AttributeFacts array{target:string,method:?string,name:string,fqn:string,
- *     arguments:list<array{name:?string,type:string,value:mixed}>,byteRange:array{start:int,end:int},line:int}
- * @phpstan-type RelationFacts array{kind:string,rel:string,method:string,targetUri:?string,byteOffset:int,line:int}
- * @phpstan-type UnresolvedFacts array{kind:string,rel:string,method:string,argument:string,reason:string,
+ *     arguments:list<array{name:?string,type:string,value:mixed}>,byteRange:array{start:int,end:int},
+ *     file:string,line:int,declaringClass:string,origin?:string}
+ * @phpstan-type RelationFacts array{kind:string,rel:string,method:string,targetUri:?string,file:string,
  *     byteOffset:int,line:int}
+ * @phpstan-type UnresolvedFacts array{kind:string,rel:string,method:string,argument:string,reason:string,
+ *     file:string,byteOffset:int,line:int}
  * @phpstan-type ResourceEntry array{uri:string,fqn:string,path:?string,methods:list<string>,
  *     attributes:list<AttributeFacts>,relations:list<RelationFacts>,unresolved:list<UnresolvedFacts>}
  */
@@ -170,25 +175,22 @@ final class ExtensionFactsCollector
 
             return null;
         }
-        $source = $this->source($item['path']);
+        $policy = $workspace->accessPolicy();
+        $relative = static fn (string $file): string => $policy->inspectExisting($file)->value->relative ?? $file;
 
         return [
             'uri' => $uri,
             'fqn' => $item['fqn'],
             'path' => $item['path'],
             'methods' => array_map(static fn ($method): string => $method->name, $facts->methods),
-            'attributes' => array_map(
-                fn (array $attribute): array => $attribute + [
-                    'line' => $this->line($source, (int) $attribute['byteRange']['start']),
-                ],
-                $described['data']['attributes'],
-            ),
+            'attributes' => $described['data']['attributes'],
             'relations' => array_map(
                 static fn ($relation): array => [
                     'kind' => $relation->kind,
                     'rel' => $relation->rel,
                     'method' => $relation->sourceMethod,
                     'targetUri' => $relation->targetUri->uri(),
+                    'file' => $relative($relation->sourceFile),
                     'byteOffset' => $relation->byteOffset,
                     'line' => $relation->line,
                 ],
@@ -201,27 +203,12 @@ final class ExtensionFactsCollector
                     'method' => $relation->sourceMethod,
                     'argument' => $relation->argument,
                     'reason' => $relation->reason,
+                    'file' => $relative($relation->sourceFile),
                     'byteOffset' => $relation->byteOffset,
                     'line' => $relation->line,
                 ],
                 $facts->unresolvedRelations,
             ),
         ];
-    }
-
-    private function source(?string $path): string
-    {
-        if ($path === null) {
-            return '';
-        }
-        $text = @file_get_contents(rtrim($this->appRoot, '/') . '/' . $path);
-
-        return $text === false ? '' : $text;
-    }
-
-    /** 1-based line of a byte offset; 0 when the file could not be read */
-    private function line(string $source, int $byteOffset): int
-    {
-        return $source === '' ? 0 : substr_count($source, "\n", 0, $byteOffset) + 1;
     }
 }

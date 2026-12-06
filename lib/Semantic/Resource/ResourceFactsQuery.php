@@ -151,14 +151,23 @@ final class ResourceFactsQuery
         $methods = [];
         $relations = [];
         $unresolvedRelations = [];
-        $attributes = $this->attributeFacts($class, 'class', null, $source);
+        $relative = $path->value->relative;
+        $attributes = $this->attributeFacts($class, 'class', null, $source, $relative, $resource->fqn);
         foreach ($class->classMembers->getChildNodes() as $member) {
             if (!$member instanceof MethodDeclaration || !$this->isResourceMethod($member)) {
                 continue;
             }
 
             $methodUnresolved = [];
-            $methodRelations = $this->relations($member, $member->getName(), $resource, $source, $methodUnresolved);
+            $methodRelations = $this->relations(
+                $member,
+                $member->getName(),
+                $resource,
+                $source,
+                $resource->file,
+                $resource->fqn,
+                $methodUnresolved,
+            );
             array_push($unresolvedRelations, ...$methodUnresolved);
             $embedRels = [];
             // An embed whose src cannot be read still sets its rel key before the method runs.
@@ -175,11 +184,13 @@ final class ResourceFactsQuery
                     static fn (array $replacement): array => [...$replacement, 'rels' => $embedRels],
                     $this->responseShapeExtractor->bodyReplacements($member, $source),
                 ),
+                $resource->fqn,
+                $relative,
             );
             $methods[] = $method;
             array_push(
                 $attributes,
-                ...$this->attributeFacts($member, 'method', $method->name, $source),
+                ...$this->attributeFacts($member, 'method', $method->name, $source, $relative, $resource->fqn),
             );
             array_push($relations, ...$methodRelations);
         }
@@ -212,11 +223,13 @@ final class ResourceFactsQuery
                 $left->target,
                 $left->methodName ?? '',
                 $left->fqn,
+                $left->file,
                 $left->byteStart,
             ] <=> [
                 $right->target,
                 $right->methodName ?? '',
                 $right->fqn,
+                $right->file,
                 $right->byteStart,
             ],
         );
@@ -317,6 +330,8 @@ final class ResourceFactsQuery
     }
 
     /**
+     * @param string $file absolute path of the file that declares the method (and whose bytes $source is)
+     * @param string $declaringClass the class that declares the method
      * @param list<ResourceUnresolvedRelationFact> $unresolved receives the attributes whose target cannot be read
      * @return list<ResourceRelationFact>
      */
@@ -325,6 +340,8 @@ final class ResourceFactsQuery
         string $methodName,
         ResourceResolution $resource,
         string $source,
+        string $file,
+        string $declaringClass,
         array &$unresolved,
     ): array {
         $relations = [];
@@ -354,9 +371,10 @@ final class ResourceFactsQuery
                         default => 'invalid_uri',
                     },
                     $expression instanceof Node ? $this->expressionText($expression) : null,
-                    $resource->file,
+                    $file,
                     $attribute->getStartPosition(),
                     substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1,
+                    $declaringClass,
                 );
                 continue;
             }
@@ -378,9 +396,10 @@ final class ResourceFactsQuery
                 $methodName,
                 $targetUri,
                 $targetMethod,
-                $resource->file,
+                $file,
                 $attribute->getStartPosition(),
                 substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1,
+                $declaringClass,
             );
         }
 
@@ -406,6 +425,7 @@ final class ResourceFactsQuery
 
     /**
      * @param 'class'|'method' $target
+     * @param string $file workspace-relative path of the file the declaration is in
      * @return list<ResourceAttributeFact>
      */
     private function attributeFacts(
@@ -413,6 +433,9 @@ final class ResourceFactsQuery
         string $target,
         ?string $methodName,
         string $source,
+        string $file,
+        string $declaringClass,
+        ?string $origin = null,
     ): array {
         $facts = [];
         foreach ($this->attributes($declaration) as $attribute) {
@@ -437,6 +460,10 @@ final class ResourceFactsQuery
                 $arguments,
                 $attribute->getStartPosition(),
                 $attribute->getEndPosition(),
+                $file,
+                $declaringClass,
+                substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1,
+                $origin,
             );
         }
 

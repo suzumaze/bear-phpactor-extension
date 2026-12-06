@@ -192,6 +192,7 @@ final class ParityCheckerTest extends TestCase
             'rel' => 'x',
             'method' => 'onPost',
             'targetUri' => 'app://self/b',
+            'file' => 'src/A.php',
             'byteOffset' => 100,
             'line' => 12,
         ];
@@ -281,6 +282,7 @@ final class ParityCheckerTest extends TestCase
             'method' => 'onGet',
             'argument' => 'src',
             'reason' => 'missing',
+            'file' => 'src/A.php',
             'byteOffset' => 100,
             'line' => 12,
         ];
@@ -316,6 +318,7 @@ final class ParityCheckerTest extends TestCase
             'rel' => 'x',
             'method' => 'onGet',
             'targetUri' => 'app://self/gone',
+            'file' => 'src/A.php',
             'byteOffset' => 100,
             'line' => 12,
         ];
@@ -421,6 +424,7 @@ final class ParityCheckerTest extends TestCase
             'method' => 'onGet',
             'argument' => 'href',
             'reason' => 'not_literal',
+            'file' => 'src/A.php',
             'byteOffset' => 100,
             'line' => 12,
         ];
@@ -454,6 +458,7 @@ final class ParityCheckerTest extends TestCase
             'rel' => 'x',
             'method' => 'onGet',
             'targetUri' => 'app://self/b',
+            'file' => 'src/A.php',
             'byteOffset' => 100,
             'line' => 12,
         ];
@@ -587,6 +592,7 @@ final class ParityCheckerTest extends TestCase
             'fqn' => 'BEAR\\Annotation\\' . $name,
             'arguments' => $arguments,
             'byteRange' => ['start' => $byteStart, 'end' => $byteStart + 10],
+            'file' => 'src/A.php',
             'line' => 10,
         ];
     }

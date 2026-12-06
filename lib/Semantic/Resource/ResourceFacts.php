@@ -26,6 +26,17 @@ final readonly class ResourceFacts
          * @var list<ResourceUnresolvedRelationFact>
          */
         public array $unresolvedRelations = [],
+        /**
+         * Why the method list may lack methods PHP would call, or null when the class chain was read completely.
+         * The first cause found, walking from the Resource class upwards.
+         *
+         * `parent_not_read`: a parent class that is not BEAR\Resource\ResourceObject could not be read from the
+         * project's PSR-4 directories. `trait_not_read`: a used trait could not. `trait_declares_resource_method`:
+         * a used trait declares an `on*` method, which replaces an inherited one and is not read here.
+         *
+         * @var array{reason:string,name:string}|null
+         */
+        public ?array $methodsIncomplete = null,
     ) {
     }
 }
