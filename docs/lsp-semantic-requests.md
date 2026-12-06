@@ -492,9 +492,9 @@ load module PHP, construct a DI container, or execute the application.
 | `bear/attribute/catalog` | `{applicationContext?, attribute?, contextPath?, limit?, offset?}` | `{applicationContext, items, total, offset, truncated, scannedFiles, skippedFiles, scanTruncated, unknowns, unknownTotal, coverage}` |
 | `bear/resource/resolve` | `{uri, contextPath?}` | `{uri, fqn, path}` |
 | `bear/resource/list` | `{scheme?, prefix?, limit?, offset?}` | `{resources, total, offset, truncated}` |
-| `bear/resource/describe` | `{uri, contextPath?, incomingLimit?, applicationContext?}` | `{resource, methods[{name, parameters, responseBody}], declaredBody?, relationsOut, relationsOutCoverage, referencesOut, referencesOutCoverage, relationsIn, templates, schemas}` |
-| `bear/resource/attributes` | `{uri, contextPath?}` | `{resource, attributes, argumentPolicy}` |
-| `bear/resource/attributeIndex` | `{scheme?, prefix?, limit?, offset?}` | `{items, total, offset, truncated, argumentPolicy}` |
+| `bear/resource/describe` | `{uri, contextPath?, incomingLimit?, applicationContext?}` | `{resource, methods[{name, parameters, responseBody, sourcePath, declaringClass}], methodsIncomplete?, layout?, classAttributesNotRead?, declaredBody?, relationsOut, relationsOutCoverage, referencesOut, referencesOutCoverage, relationsIn, templates, schemas}` |
+| `bear/resource/attributes` | `{uri, contextPath?}` | `{resource, attributes, layout?, classAttributesNotRead?, argumentPolicy}` |
+| `bear/resource/attributeIndex` | `{scheme?, prefix?, limit?, offset?}` | `{items[{resource, status, attributes, layout?, classAttributesNotRead?}], total, offset, truncated, argumentPolicy}` |
 | `bear/resource/incomingRelations` | `{uri, contextPath?, limit?}` | `{resource, available, items, total, truncated, unresolved, unresolvedTotal, unresolvedTruncated}` |
 | `bear/resource/references` | `{uri, contextPath?, limit?}` | `{resource, references, total, truncated}` |
 | `bear/resource/followLinks` | `{uri, contextPath?, method?, linker?}` | `{uri, status, message?, segment?, root, links, walks, divergesAt}` |
@@ -695,6 +695,69 @@ The outer result therefore remains `ok` when one selected file becomes malformed
 that item reports `parse_error` while facts proven from the other saved files remain
 available. This partial-result model is intended for workspace audits and AI clients
 that need evidence rather than an all-or-nothing text search.
+
+Methods follow PHP, not only the class's own text. A Resource that does not redeclare an `on*` method (names
+compare without regard to letter case) has the one its nearest parent declares, with that method's attributes and
+`#[Link]` / `#[Embed]` relations. The parents are read from saved files up to `BEAR\\Resource\\ResourceObject`; a
+class is found through the project's `composer.json` PSR-4 map (every matching prefix, the longest first, so a
+test prefix that shadows a source directory falls through when it lacks the file) and then through the maps
+Composer generated, `vendor/composer/autoload_classmap.php` and `autoload_psr4.php`, which are read as text and
+never included. Every method, attribute and relation says where it is written (`sourcePath` or `file`,
+`declaringClass`, `line`; a relation also `byteOffset`): for an inherited one that is the parent's file and the
+offset in it, while `sourceUri` is the Resource. A path-only `src` resolves under the Resource's scheme, and
+`self::` and `parent::` in a parent's attribute mean the parent, as they do in PHP. Class attributes are the
+class's own: PHP's reflection and qr-graph do not inherit them. `#[DependsOn]` is read on every `onGet()` up the
+chain, as BEAR.QueryRepository unions it (`DependsOnTemplates`) and qr-graph lists it: the ones on an `onGet()`
+the Resource overrides have `origin: "overridden"`. qr-graph lists any public method whose name starts with `on`;
+this extension lists the `on` + capital letter ones BEAR.Resource calls, so such a method can be a finding of the
+parity check and is not read here.
+
+What cannot be read is said and never inferred. When a parent (other than `ResourceObject`) has no file, a trait
+cannot be read, or a trait declares an `on*` method (it replaces an inherited one and is not read), `describe`
+returns `methodsIncomplete: {reason, name}` with `reason` `parent_not_read`, `trait_not_read` or
+`trait_declares_resource_method`: a method that is not listed may still exist. A trait without `on*` methods, such
+as an injection trait, is not a reason. The class names that were not found are looked up again when the result
+is reused.
+
+`src` and `href` of `#[Embed]` and `#[Link]`, `uri` of `#[DependsOn]`, `#[Refresh]` and `#[Purge]`, and the
+parts of a layout may be written as an expression of constants and are then evaluated without running anything:
+strings (single-quoted, or double-quoted without escapes and interpolation), decimal integers, `.`, `+` on arrays
+(the left side wins, in its order), array literals with string keys, parentheses, and `self::X`, `parent::X` and
+`Fqcn::X` for a constant of a readable class, looked up in the class, its parents and the traits it uses. `self::`
+is the class that writes the attribute, so a child that redeclares a constant does not change what its parent's
+attribute reads. An evaluated relation has `resolvedFrom: "constant_expression"` and `template`, the evaluated
+text with its `{?id}`; the attribute argument stays `{type: "dynamic"}` as written and gains `evaluated: {value,
+resolvedFrom}` and the `expression` it was read from. Refused, with `detail` (`reason: about`) on the
+unresolved relation (`relationsOutCoverage.unresolved`) and on the argument: floats, booleans, `null`, `::class`,
+enum cases, global constants, `static::`, `$class::`, calls, `new`, interpolated or escaped strings, a constant
+of an interface or of a trait, a private or protected one that is not visible from where it is read, a cycle or
+a depth over 16, and any constant in a class that cannot be read (`constant_not_read: Acme\\Routes::STOCK`; a
+class that is not installed is such a class). `detail` words: `unsupported_expression`, `unsupported_string`,
+`unsupported_number`, `unsupported_operator`, `unsupported_array_key`, `constant_not_read`, `constant_not_found`,
+`constant_not_visible`, `constant_in_trait`, `trait_not_read`, `constant_cycle`, `depth_limit`,
+`expression_too_large`, `not_a_string` and `evaluated_not_a_resource_uri`.
+
+A layout is a class attribute (the Resource's own) whose class extends `BEAR\\Resource\\Annotation\\AbstractResourceLayout`,
+directly or through other classes. `describe` and `attributes` return it as `layout`: `name`, `class`,
+`sourcePath` and `line` of the layout class, the `attribute` that declares it in the Resource class, `parts`
+(`rel`, `targetUri`, `template`, and where the entry is written: `sourcePath`, `byteRange`, `line`,
+`declaringClass`), `embedDeclaredIn` (the class whose `EMBED` the parts come from: `EMBED` is looked up in the layout
+class and its parents) and `problems`; `attributeIndex` returns it without `parts` (`partCount`). Each part is
+also a relation of `onGet` in `relationsOut` and `incomingRelations` with `origin: "layout"` and the layout's file
+as `sourcePath`, because `onGet()` embeds it as an `#[Embed]`. A layout is bound to `onGet()`, as in qr-graph:
+`appliesToOnGet` is `true` when the Resource has one (an inherited one counts), `false` when the class chain was
+read completely and has none (the layout embeds nothing, and has no relations or problems), and `"unknown"` when
+no `onGet()` was found in a chain that could not be read completely (see `methodsIncomplete`; no relations).
+`problems` are what BEAR.Resource throws when `onGet()` runs and qr-graph when it dumps, reported and not thrown:
+`multiple_layouts` (`detail` lists the classes; the facts are the first's, and no part is embedded),
+`no_own_embed` (no class up to `AbstractResourceLayout` declares `EMBED`) and `rel_in_layout_and_method` (`detail`
+is the `rel` that a part and an `#[Embed]` of the effective `onGet()`, inherited ones included, both declare). An
+`EMBED` that cannot be evaluated gives `embedUnresolved` (a `detail`) and an unresolved relation with `origin:
+"layout"` and `argument: "EMBED"`; a part that is not a resource URI has `detail` and no `targetUri`. Whether an
+attribute is a layout is known only by reading its class: an attribute whose class (or a parent of it) cannot be
+read is listed in `classAttributesNotRead`, never taken for "not a layout". The attributes this extension reads
+itself (the allowlist above) and PHP's own are not looked up. `bear/project/diagnostics` reports a missing
+target of a part once, at its entry in the layout's file, however many Resources use the layout.
 
 `bear/contract/compare` compares exact name presence and deliberately does not claim
 type compatibility, semantic equivalence, or behavioral compatibility. For

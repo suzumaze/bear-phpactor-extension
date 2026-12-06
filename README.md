@@ -358,15 +358,41 @@ What each count in the summary is a count of is in its `axisNotes`; the ones tha
   agreement.
 - `refresh`, `purge` and `dependsOn` are compared on the written `uri` argument (by name, a full URI): the
   extension does not resolve them. `embed` and `collection` compare the target the extension resolved. A
-  positional, non-literal or path-only argument is not comparable and is counted in
+  constant expression (`self::BASE . '/item{?id}'`, `Routes::STOCK`) counts as written by the string the
+  extension evaluated it to. A positional, unevaluated or path-only argument is not comparable and is counted in
   `writtenArgumentsNotComparable`; the check holds no constructor positions and no rule for qualifying a path.
 - `methods` lists only what qr-graph would list: a method that declares something it reads there (`#[Refresh]`
   and `#[Purge]` on a write method only, `#[DependsOn]` on `onGet` only), and every write method of a class that
   has an `onGet`. Any other method of the extension is `unobservable`, not a disagreement. The extension reads
-  the methods a class declares itself; qr-graph reflects inherited ones, so an inherited `onGet` is a finding.
+  inherited methods as PHP does (the nearest parent's, unless the class redeclares it), and `#[DependsOn]` on
+  every `onGet()` up the chain, as qr-graph does.
+- `layout` compares, per resource, the layout class, its name and the rel and target of each part in order. The
+  parts are not under `embed`, in the dump or in the extension. qr-graph lists a layout only on a resource that
+  has an `onGet()` and that BEAR.Resource accepts, so an extension layout without one is `unobservable`, and one
+  with a problem (`multiple_layouts`, `no_own_embed`, `rel_in_layout_and_method`) is a difference.
 - `notExercised` lists the axes neither side has a single declaration of, and `notCompared` the dump fields the
-  extension does not report (`layout`, and `dependsOn` until the extension reads `#[DependsOn]`), with their
-  count in the dump.
+  extension does not report (none at present).
+
+Where the extension reads less than PHP does, it says so, and the check never counts that as agreement. These are
+the differences from qr-graph, which reflects the loaded classes:
+
+- Constants are evaluated from source: strings, integers, `.`, array `+`, array literals and `self::` / `parent::`
+  / `Fqcn::X` constants of readable classes. Enum cases, global constants, floats, booleans, `null`, `::class`,
+  `static::`, calls, interpolated or escaped strings, constants of traits or interfaces and constants in classes
+  that cannot be read are refused: the relation stays unresolved with a `detail` (`constant_not_read: X::Y`). An
+  `#[Embed]` left unresolved is a finding (`differs`, showing the reason); the `uri` of a `#[Refresh]`, `#[Purge]`
+  or `#[DependsOn]` and the `href` of a collection `#[Link]` that cannot be read are counted in
+  `writtenArgumentsNotComparable` and each hides one dump entry (`skipped`), which is not matched.
+- Classes come from the project's PSR-4 map and, for `vendor/`, from the maps Composer generated, read as text.
+  Without an installed `vendor/`, a parent or a constant of a package is not read. `methodsIncomplete`
+  (`parent_not_read`, `trait_not_read`, `trait_declares_resource_method`) says that the method list may be
+  missing methods.
+- A class attribute is a layout only if its class extends `AbstractResourceLayout`, which needs that class read:
+  `classAttributesNotRead` lists the attributes whose class (or a parent of it) was not, and each one masks one
+  dump layout instead of being taken for "no layout". `appliesToOnGet: "unknown"` is a layout on a class whose
+  chain could not be read, where no `onGet()` was found.
+- qr-graph lists any public method whose name starts with `on`; the extension lists the `on` + capital letter ones
+  BEAR.Resource calls.
 
 The extension side is read through the requests an MCP client calls: `bear/resource/list` and
 `bear/resource/attributes`. The method list and the Link/Embed relations the extension resolved are not in the

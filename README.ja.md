@@ -315,5 +315,72 @@ composer check
 - `tools/latency.php`: Definitionのcold/warm latencyを測定
 - `tools/verify-invariants.php`: end-to-endのLSP invariantを機械的に検査
 - `tools/verify-kata-conventions.php`: BEAR.Kataで規約によるSchema到達件数を測定
+- `tools/qr-graph-parity.php`: 拡張の出力を`qr-graph dump`と比較（下記）
 
 これらは通常のunit test suiteからは実行されません。
+
+### `qr-graph`との照合
+
+[`qr-graph`](https://github.com/bearsunday/BEAR.QueryRepositoryGraph)は、この拡張と同じソースの宣言
+（`#[Cacheable]`、`#[Embed]`、`#[Refresh]`、`#[Purge]`など）を読み、キャッシュのグラフとして出力します。
+両者が同じ事実を報告する場合は一致しなければならないので、食い違いはどちらかがコードを読み違えている印です。
+
+```bash
+cd /path/to/bear-app && vendor/bin/qr-graph dump > dump.jsonl       # meta.version 7
+php tools/qr-graph-parity.php /path/to/bear-app /path/to/dump.jsonl
+```
+
+食い違いごとにJSONを1行（`axis`、`uri`、`side` = `dump_only` / `extension_only` / `differs`、`dump`、
+`extension`、`source`）、最後に`summary`行を出力します。終了コードは、0が食い違いなし、1が食い違いあり、
+2が使えないdump（`meta.version`が7以外）です。照合は`qr-graph`に依存せず、unit testは手書きのdumpを使います。
+公開アプリケーションと非公開アプリケーションで検証済みです。
+
+summaryの各件数が何の件数かは`axisNotes`に書いてあります。読み違えやすいものは次のとおりです。
+
+- `node`は、URIの綴りではなく`bear/resource/resolve`がURIに与えるクラスで両者を結びつけます（qr-graphが
+  `blog-posting`と書くところを拡張は`blogPosting`と列挙します）。綴りが違う組は出力されます。`nodeRoundTrip`は、
+  拡張が列挙したURIがすべて、列挙された元のクラスに戻ることを確かめます。
+- `cacheable`は両側に`#[Cacheable]`があるかどうかです。`cacheableArguments`は、名前付きで書かれた引数を、
+  同名のdumpのフィールドと比べます。比べられない引数（位置引数、リテラルでない、dumpにフィールドがない）は
+  数えて`cacheableArguments.notCompared`に列挙し、一致とは決して数えません。
+- `refresh`、`purge`、`dependsOn`は、書かれた`uri`引数（名前付きの完全なURI）で比べます。拡張はこれらを
+  解決しません。`embed`と`collection`は、拡張が解決した対象を比べます。定数式（`self::BASE . '/item{?id}'`、
+  `Routes::STOCK`）は、拡張が評価した文字列で書かれたものとして扱います。位置引数、評価できない引数、パスだけの
+  引数は比べられず、`writtenArgumentsNotComparable`に数えます。この照合はコンストラクタの引数の位置も、
+  パスを完全なURIにする規則も持ちません。
+- `methods`は、qr-graphが列挙するものだけを対象にします。それが読む宣言を持つメソッド（書き込みメソッドの
+  `#[Refresh]`と`#[Purge]`、`onGet`の`#[DependsOn]`）と、`onGet`を持つクラスのすべての書き込みメソッドです。
+  拡張が持つそれ以外のメソッドは食い違いではなく`unobservable`です。拡張は継承したメソッドをPHPと同じく読み
+  （クラスが再宣言しなければ最も近い親のもの）、`#[DependsOn]`はqr-graphと同じく連鎖上のすべての`onGet()`から
+  読みます。
+- `layout`は、リソースごとにレイアウトのクラス、名前、各パーツのrelと対象を順番どおりに比べます。パーツは、
+  dumpでも拡張でも`embed`には入りません。qr-graphがレイアウトを列挙するのは、`onGet()`があり、BEAR.Resourceが
+  受け付けるリソースだけなので、`onGet()`のない拡張側のレイアウトは`unobservable`、問題
+  （`multiple_layouts`、`no_own_embed`、`rel_in_layout_and_method`）のあるものは食い違いです。
+- `notExercised`は、どちらの側にも宣言が1つもない軸を、`notCompared`は、拡張が報告しないdumpのフィールドを
+  列挙します（現在はありません）。
+
+拡張がPHPより読めないところは、そう伝え、照合はそれを一致と数えません。qr-graphは読み込んだクラスを
+リフレクションするので、次の違いがあります。
+
+- 定数はソースから評価します。文字列、整数、`.`、配列の`+`、配列リテラル、読めるクラスの`self::`・`parent::`・
+  `Fqcn::X`の定数です。enumのケース、グローバル定数、float、真偽値、`null`、`::class`、`static::`、関数呼び出し、
+  変数展開やエスケープのある文字列、traitやインターフェースの定数、読めないクラスの定数は評価せず、関係は
+  `detail`（`constant_not_read: X::Y`）付きの未解決のままです。未解決の`#[Embed]`は食い違い（`differs`、理由を
+  表示）になります。読めない`#[Refresh]`・`#[Purge]`・`#[DependsOn]`の`uri`と、collectionの`#[Link]`の`href`は
+  `writtenArgumentsNotComparable`に数え、それぞれdumpの1件を隠します（`skipped`）。その1件は一致とは扱いません。
+- クラスは、プロジェクトのPSR-4マップと、`vendor/`についてはComposerが生成したマップ（テキストとして読み、
+  実行しません）から探します。`vendor/`がインストールされていなければ、パッケージの親クラスや定数は読めません。
+  `methodsIncomplete`（`parent_not_read`、`trait_not_read`、`trait_declares_resource_method`）は、メソッド一覧に
+  足りないメソッドがあるかもしれないことを示します。
+- クラス属性がレイアウトであるのは、そのクラスが`AbstractResourceLayout`を継承するときだけで、それにはそのクラスを
+  読む必要があります。`classAttributesNotRead`は、クラス（またはその親）が読めなかった属性を列挙し、1つにつき
+  dumpのレイアウトを1件隠します（「レイアウトなし」とは扱いません）。`appliesToOnGet: "unknown"`は、連鎖を読み切れず
+  `onGet()`が見つからなかったクラスのレイアウトです。
+- qr-graphは名前が`on`で始まるpublicメソッドをすべて列挙します。拡張は、BEAR.Resourceが呼ぶ`on`+大文字の
+  メソッドを列挙します。
+
+拡張側は、MCPクライアントが呼ぶリクエスト（`bear/resource/list`と`bear/resource/attributes`）で読みます。
+メソッド一覧と、拡張が解決したLink/Embedの関係はattributesのレスポンスにはなく、handlerが使うfacts queryから
+取得します（1回のparseを共有）。これらをシリアライズするのは`bear/resource/describe`だけで、呼ぶたびに
+アプリケーションのDIコンテキストも合成します（小さなアプリケーションで1リソースあたり約1秒、大きなものでは10秒以上）。
