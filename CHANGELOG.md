@@ -72,6 +72,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `use` aliases are matched without regard to case when a parent or a trait is named, as PHP does:
   `use setPath;` after `use Acme\Traits\SetPath;` is `Acme\Traits\SetPath`. The parser resolved it into the
   current namespace and the trait was reported as `trait_not_read`.
+- `src` of `#[Embed]`, `href` of `#[Link]` and `uri` of `#[DependsOn]`, `#[Refresh]` and `#[Purge]` written as an
+  expression of constants are evaluated without running anything, as qr-graph's reflection sees them: strings and
+  integers, `.` and `+` (arrays: left wins), `[ ... ]` with string keys, parentheses, and `self::X`, `parent::X` or
+  `Fqcn::X` for a constant of a readable class (its parents and `use`d traits are searched, the typed
+  `const int N` too). `self::` and `parent::` are the class that writes the attribute, not the one that inherits
+  it. An evaluated relation says `resolvedFrom: "constant_expression"` and `template` (the evaluated text, with
+  its `{?id}`); the argument keeps `type: "dynamic"` and `value: null` as written, and adds `evaluated` and the
+  `expression` it was read from. Nothing is guessed: a global or enum constant, a `static::` or `$class::` access,
+  a call, an interpolated or escaped double-quoted string, a cycle, a private or protected constant read from
+  outside and a class that cannot be read stay unresolved, now with `detail` (`reason: about`, such as
+  `constant_not_read: Acme\Routes::STOCK`) on the unresolved relation and the argument. This brings the private
+  test application's `embed` axis from 21 disagreements to none.
 
 ## [0.3.14] - 2026-12-03
 

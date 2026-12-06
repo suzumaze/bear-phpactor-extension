@@ -8,6 +8,12 @@ use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
 
 final readonly class ResourceRelationFact
 {
+    /** The relation is a part of the Resource's layout, read from the layout's EMBED constant */
+    public const ORIGIN_LAYOUT = 'layout';
+
+    /** The target (or rel, or method) is an expression of constants that was evaluated */
+    public const RESOLVED_FROM_CONSTANTS = 'constant_expression';
+
     public function __construct(
         public string $kind,
         public string $rel,
@@ -21,6 +27,12 @@ final readonly class ResourceRelationFact
         public int $line,
         /** The class that declares the attribute: the Resource, or the ancestor whose method it is inherited from */
         public string $declaringClass = '',
+        /** @var self::ORIGIN_LAYOUT|null null for an `#[Embed]` or `#[Link]` attribute */
+        public ?string $origin = null,
+        /** @var self::RESOLVED_FROM_CONSTANTS|null */
+        public ?string $resolvedFrom = null,
+        /** The `src` or `href` as evaluated, when it was written as an expression of constants */
+        public ?string $template = null,
     ) {
     }
 }

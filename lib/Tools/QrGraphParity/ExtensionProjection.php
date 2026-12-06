@@ -11,8 +11,9 @@ namespace Suzumaze\BearPhpactor\Tools\QrGraphParity;
  * `#[Embed]` or of a `#[Link(rel: 'collection')]` (`relationsOut`, paired with its attribute by file and byte
  * offset: an inherited method's attribute is in the parent's file, whose offsets are not the resource's).
  * Where it only gives the arguments as written (`#[Refresh]`, `#[Purge]`, `#[DependsOn]`, an embed's `src`), the
- * argument is read by name, as a literal full URI, and compared as written. A positional, non-literal or
- * path-only one is not comparable: this class holds no constructor positions and no URI-qualifying rule of its own.
+ * argument is read by name, as a literal full URI, and compared as written; an expression of constants counts as
+ * written by the string the extension evaluated it to (`evaluated`). A positional, unevaluated or path-only one
+ * is not comparable: this class holds no constructor positions and no URI-qualifying rule of its own.
  */
 final class ExtensionProjection
 {
@@ -316,7 +317,8 @@ final class ExtensionProjection
         if ($argument === null) {
             return [null, 'positional'];
         }
-        $value = $this->literal($argument);
+        // A literal as written, else the string the extension evaluated an expression of constants to.
+        $value = $this->literal($argument) ?? $this->evaluated($argument);
         if ($value === null) {
             return [null, 'notLiteral'];
         }
@@ -339,6 +341,14 @@ final class ExtensionProjection
         }
 
         return null;
+    }
+
+    /** @param array{name:?string,type:string,value:mixed,evaluated?:array{value:string}}|null $argument */
+    private function evaluated(?array $argument): ?string
+    {
+        $value = $argument['evaluated']['value'] ?? null;
+
+        return is_string($value) ? $value : null;
     }
 
     /** @param array{name:?string,type:string,value:mixed}|null $argument */

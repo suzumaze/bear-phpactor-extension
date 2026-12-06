@@ -41,6 +41,7 @@ use Suzumaze\BearPhpactor\Semantic\Project\ProjectDiagnosticsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceBodyTypeResolver;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceDescription;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceDescriptionQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeArgumentFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeIndex;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeIndexQuery;
@@ -1326,6 +1327,9 @@ final class SemanticQueryHandler implements Handler
             'byteOffset' => $relation->byteOffset,
             'line' => $relation->line,
             ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
+            // why `not_literal`: what stopped the evaluation of the expression, as `reason: about`
+            ...($relation->detail === null ? [] : ['detail' => $relation->detail]),
+            ...($relation->origin === null ? [] : ['origin' => $relation->origin]),
         ];
     }
 
@@ -1353,6 +1357,11 @@ final class SemanticQueryHandler implements Handler
             'byteOffset' => $relation->byteOffset,
             'line' => $relation->line,
             ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
+            // `layout`: a part of the Resource's layout, written in the layout class's file
+            ...($relation->origin === null ? [] : ['origin' => $relation->origin]),
+            // the target (or rel, or method) is an expression of constants that was evaluated, to `template`
+            ...($relation->resolvedFrom === null ? [] : ['resolvedFrom' => $relation->resolvedFrom]),
+            ...($relation->template === null ? [] : ['template' => $relation->template]),
         ];
     }
 
@@ -1369,6 +1378,15 @@ final class SemanticQueryHandler implements Handler
                     'name' => $argument->name,
                     'type' => $argument->valueType,
                     'value' => $argument->value,
+                    // The URI argument (`src`, `href`, `uri`) written as an expression of constants: type and value
+                    // stay "dynamic" (as written); `evaluated` is what the expression evaluates to, `detail` why it
+                    // could not be.
+                    ...($argument->evaluated === null ? [] : ['evaluated' => [
+                        'value' => $argument->evaluated,
+                        'resolvedFrom' => ResourceAttributeArgumentFact::EVALUATED_FROM_CONSTANTS,
+                    ]]),
+                    ...($argument->detail === null ? [] : ['detail' => $argument->detail]),
+                    ...($argument->expression === null ? [] : ['expression' => $argument->expression]),
                 ],
                 $attribute->arguments,
             ),

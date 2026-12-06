@@ -17,6 +17,7 @@ use Microsoft\PhpParser\Parser;
 use Microsoft\PhpParser\Token;
 use Microsoft\PhpParser\TokenKind;
 use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ChainClass;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ChainMethod;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChain;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChainReader;
@@ -25,9 +26,11 @@ use Suzumaze\BearPhpactor\Semantic\Result\SemanticStatus;
 use Suzumaze\BearPhpactor\Semantic\Result\Provenance;
 use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
 use Suzumaze\BearPhpactor\Util\BearRelationAttributeArguments;
+use Suzumaze\BearPhpactor\Util\ConstantEvaluation;
 use Suzumaze\BearPhpactor\Util\PhpClassDeclaration;
 use Suzumaze\BearPhpactor\Util\PhpAttributeName;
 use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
+use Suzumaze\BearPhpactor\Util\StaticConstantExpression;
 
 /**
  * Reads statically knowable facts from one resolved Resource class.
@@ -173,8 +176,19 @@ final class ResourceFactsQuery
         $methods = [];
         $relations = [];
         $unresolvedRelations = [];
+        // `self::` and `Fqcn::X` in an attribute are looked up in the classes the reader can read; every file read
+        // is among the result's evidence and its cache dependencies.
+        $evaluator = new StaticConstantExpression($reader);
         // Attributes of the class itself only: PHP reflection does not return a parent's class attributes.
-        $attributes = $this->attributeFacts($class, 'class', null, $source, $path->value->relative, $resource->fqn);
+        $own = $chain->classes[0] ?? new ChainClass(
+            $resource->fqn,
+            $path->value->absolute,
+            $path->value->relative,
+            $source,
+            $class,
+            false,
+        );
+        $attributes = $this->attributeFacts($class, 'class', null, $own, $evaluator);
         foreach ($chain->resourceMethods() as $declared) {
             $declaring = $declared->class;
             $member = $declared->node;
@@ -185,9 +199,8 @@ final class ResourceFactsQuery
                 $member,
                 $member->getName(),
                 $resource,
-                $declaring->source,
-                $declaring->file,
-                $declaring->fqn,
+                $declaring,
+                $evaluator,
                 $methodUnresolved,
             );
             array_push($unresolvedRelations, ...$methodUnresolved);
@@ -212,18 +225,11 @@ final class ResourceFactsQuery
             $methods[] = $method;
             array_push(
                 $attributes,
-                ...$this->attributeFacts(
-                    $member,
-                    'method',
-                    $method->name,
-                    $declaring->source,
-                    $declaring->relative,
-                    $declaring->fqn,
-                ),
+                ...$this->attributeFacts($member, 'method', $method->name, $declaring, $evaluator),
             );
             array_push($relations, ...$methodRelations);
         }
-        array_push($attributes, ...$this->overriddenDependsOn($chain));
+        array_push($attributes, ...$this->overriddenDependsOn($chain, $evaluator));
 
         usort(
             $methods,
@@ -301,7 +307,7 @@ final class ResourceFactsQuery
      *
      * @return list<ResourceAttributeFact>
      */
-    private function overriddenDependsOn(ResourceClassChain $chain): array
+    private function overriddenDependsOn(ResourceClassChain $chain, StaticConstantExpression $evaluator): array
     {
         $declarations = $chain->declarationsOf('onGet');
         $effective = array_shift($declarations);
@@ -315,9 +321,8 @@ final class ResourceFactsQuery
                 $declared->node,
                 'method',
                 $effective->node->getName(),
-                $declared->class->source,
-                $declared->class->relative,
-                $declared->class->fqn,
+                $declared->class,
+                $evaluator,
                 ResourceAttributeFact::ORIGIN_OVERRIDDEN,
             );
             foreach ($attributes as $attribute) {
@@ -471,8 +476,8 @@ final class ResourceFactsQuery
     }
 
     /**
-     * @param string $file absolute path of the file that declares the method (and whose bytes $source is)
-     * @param string $declaringClass the class that declares the method
+     * @param ChainClass $declaring the class that declares the method, whose file the attributes are in and whose
+     *                              `self::` an expression of constants refers to
      * @param list<ResourceUnresolvedRelationFact> $unresolved receives the attributes whose target cannot be read
      * @return list<ResourceRelationFact>
      */
@@ -480,11 +485,11 @@ final class ResourceFactsQuery
         MethodDeclaration $method,
         string $methodName,
         ResourceResolution $resource,
-        string $source,
-        string $file,
-        string $declaringClass,
+        ChainClass $declaring,
+        StaticConstantExpression $evaluator,
         array &$unresolved,
     ): array {
+        $source = $declaring->source;
         $relations = [];
         foreach ($this->attributes($method) as $attribute) {
             $kind = $this->relationKind($attribute);
@@ -496,13 +501,28 @@ final class ResourceFactsQuery
                 ? BearRelationAttributeArguments::forEmbed($attribute, $source)
                 : BearRelationAttributeArguments::forLink($attribute, $source);
             $targetArgument = $kind === 'embed' ? 'src' : 'href';
+            $expression = $arguments->expression($targetArgument);
+            $evaluated = false;
+            $detail = null;
+            // A string literal is read as it always was; any other expression is evaluated, or says why not.
             $target = $arguments->stringValue($targetArgument);
+            if ($target === null && $expression instanceof Node && !$expression instanceof StringLiteral) {
+                $evaluation = $evaluator->evaluate($expression, $declaring->fqn);
+                $target = $evaluation->string();
+                $evaluated = $target !== null;
+                $detail = $this->refusal($evaluation);
+            }
+            $rel = $arguments->stringValue('rel');
             $targetUri = $target === null ? null : $this->targetUri($target, $resource->uri);
+            if ($targetUri === null && $expression instanceof StringLiteral) {
+                // a double-quoted string with `$` in it is not a value, and says so
+                $detail = $this->refusal($evaluator->evaluate($expression, $declaring->fqn));
+            }
+            $line = substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1;
             if ($targetUri === null) {
-                $expression = $arguments->expression($targetArgument);
                 $unresolved[] = new ResourceUnresolvedRelationFact(
                     $kind,
-                    $arguments->stringValue('rel') ?? '',
+                    $rel ?? '',
                     $resource->uri,
                     $methodName,
                     $targetArgument,
@@ -512,10 +532,11 @@ final class ResourceFactsQuery
                         default => 'invalid_uri',
                     },
                     $expression instanceof Node ? $this->expressionText($expression) : null,
-                    $file,
+                    $declaring->file,
                     $attribute->getStartPosition(),
-                    substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1,
-                    $declaringClass,
+                    $line,
+                    $declaring->fqn,
+                    $target !== null && $evaluated ? 'evaluated_not_a_resource_uri: ' . $this->cut($target) : $detail,
                 );
                 continue;
             }
@@ -532,19 +553,38 @@ final class ResourceFactsQuery
 
             $relations[] = new ResourceRelationFact(
                 $kind,
-                $arguments->stringValue('rel') ?? '',
+                $rel ?? '',
                 $resource->uri,
                 $methodName,
                 $targetUri,
                 $targetMethod,
-                $file,
+                $declaring->file,
                 $attribute->getStartPosition(),
-                substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1,
-                $declaringClass,
+                $line,
+                $declaring->fqn,
+                resolvedFrom: $evaluated ? ResourceRelationFact::RESOLVED_FROM_CONSTANTS : null,
+                template: $evaluated ? $target : null,
             );
         }
 
         return $relations;
+    }
+
+    /** Why an evaluation stopped, or `not_a_string` when it produced something that is not a string */
+    private function refusal(ConstantEvaluation $evaluation): ?string
+    {
+        if (!$evaluation->resolved()) {
+            return $evaluation->refusal;
+        }
+
+        return $evaluation->string() === null ? 'not_a_string' : null;
+    }
+
+    private function cut(string $text): string
+    {
+        return strlen($text) <= self::MAX_EXPRESSION_LENGTH
+            ? $text
+            : substr($text, 0, self::MAX_EXPRESSION_LENGTH) . '…';
     }
 
     /** @return iterable<Attribute> */
@@ -566,49 +606,94 @@ final class ResourceFactsQuery
 
     /**
      * @param 'class'|'method' $target
-     * @param string $file workspace-relative path of the file the declaration is in
+     * @param ChainClass $declaring the class whose file the declaration is in
      * @return list<ResourceAttributeFact>
      */
     private function attributeFacts(
         ClassDeclaration|MethodDeclaration $declaration,
         string $target,
         ?string $methodName,
-        string $source,
-        string $file,
-        string $declaringClass,
+        ChainClass $declaring,
+        StaticConstantExpression $evaluator,
         ?string $origin = null,
     ): array {
+        $source = $declaring->source;
         $facts = [];
         foreach ($this->attributes($declaration) as $attribute) {
             $fqn = $this->attributeFqn($attribute);
             if ($fqn === null || !isset(self::SUPPORTED_ATTRIBUTES[$fqn])) {
                 continue;
             }
+            $name = self::SUPPORTED_ATTRIBUTES[$fqn];
+
+            // The argument that names a URI is evaluated when it is an expression of constants.
+            $uri = $this->uriExpression($attribute, $name, $source);
+            $evaluation = $uri instanceof Node && !$uri instanceof StringLiteral
+                ? $evaluator->evaluate($uri, $declaring->fqn)
+                : null;
 
             $arguments = [];
             if ($attribute->argumentExpressionList instanceof DelimitedList) {
                 foreach ($attribute->argumentExpressionList->getElements() as $argument) {
                     if ($argument instanceof ArgumentExpression) {
-                        $arguments[] = $this->attributeArgument($argument, $source);
+                        $arguments[] = $this->attributeArgument(
+                            $argument,
+                            $source,
+                            $evaluation !== null && $argument->expression === $uri ? $evaluation : null,
+                        );
                     }
                 }
             }
             $facts[] = new ResourceAttributeFact(
                 $target,
                 $methodName,
-                self::SUPPORTED_ATTRIBUTES[$fqn],
+                $name,
                 $fqn,
                 $arguments,
                 $attribute->getStartPosition(),
                 $attribute->getEndPosition(),
-                $file,
-                $declaringClass,
+                $declaring->relative,
+                $declaring->fqn,
                 substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1,
                 $origin,
             );
         }
 
         return $facts;
+    }
+
+    /** The expression that supplies the URI of an attribute that names one: `src`, `href` or `uri` */
+    private function uriExpression(Attribute $attribute, string $name, string $source): ?Node
+    {
+        switch ($name) {
+            case 'Embed':
+                return BearRelationAttributeArguments::forEmbed($attribute, $source)->expression('src');
+            case 'Link':
+                return BearRelationAttributeArguments::forLink($attribute, $source)->expression('href');
+            case 'DependsOn':
+            case 'Refresh':
+            case 'Purge':
+                if (!$attribute->argumentExpressionList instanceof DelimitedList) {
+                    return null;
+                }
+                $first = null;
+                foreach ($attribute->argumentExpressionList->getElements() as $argument) {
+                    if (!$argument instanceof ArgumentExpression) {
+                        continue;
+                    }
+                    if ($argument->name instanceof Token) {
+                        if ($argument->name->getText($source) === 'uri') {
+                            return $argument->expression instanceof Node ? $argument->expression : null;
+                        }
+                        continue;
+                    }
+                    $first ??= $argument->expression instanceof Node ? $argument->expression : null;
+                }
+
+                return $first;
+            default:
+                return null;
+        }
     }
 
     private function attributeFqn(Attribute $attribute): ?string
@@ -619,10 +704,21 @@ final class ResourceFactsQuery
     private function attributeArgument(
         ArgumentExpression $argument,
         string $source,
+        ?ConstantEvaluation $evaluation = null,
     ): ResourceAttributeArgumentFact {
         $name = $argument->name instanceof Token ? $argument->name->getText($source) : null;
         if (!$argument->expression instanceof Node) {
             return new ResourceAttributeArgumentFact($name, 'dynamic', null);
+        }
+        if ($evaluation !== null) {
+            return new ResourceAttributeArgumentFact(
+                $name,
+                'dynamic',
+                null,
+                $evaluation->string(),
+                $this->refusal($evaluation),
+                $this->expressionText($argument->expression),
+            );
         }
         if ($argument->expression instanceof StringLiteral) {
             $value = $argument->expression->getStringContentsText();

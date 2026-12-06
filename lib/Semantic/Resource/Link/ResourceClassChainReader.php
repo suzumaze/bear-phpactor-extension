@@ -17,6 +17,7 @@ use Suzumaze\BearPhpactor\Semantic\Di\Composition\ParserNodes;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceResolution;
 use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
 use Suzumaze\BearPhpactor\Util\ClassNameResolution;
+use Suzumaze\BearPhpactor\Util\ConstantHolders;
 use Suzumaze\BearPhpactor\Util\PhpClassDeclaration;
 use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
 
@@ -30,7 +31,7 @@ use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
  * 控えておく。結果を覚えておく側が、後からそのファイルが現れた・直ったことに気づくため
  * (`dependencies()`)。
  */
-final class ResourceClassChainReader
+final class ResourceClassChainReader implements ConstantHolders
 {
     private const MAX_PHP_BYTES = 2097152;
     private const MAX_DEPTH = 20;
@@ -55,6 +56,9 @@ final class ResourceClassChainReader
 
     /** @var array<string,array{reason:string,name:string}|null> トレイトの完全修飾名 => 問題 */
     private array $traits = [];
+
+    /** @var array<string,TraitDeclaration|null> トレイトの完全修飾名 => 構文解析したトレイト (読めなければ null) */
+    private array $traitDeclarations = [];
 
     private ResourceObjectInheritance $inheritance;
 
@@ -227,27 +231,10 @@ final class ResourceClassChainReader
      */
     private function readTrait(string $fqn, int $depth): ?array
     {
-        $notRead = ['reason' => 'trait_not_read', 'name' => $fqn];
-        $file = $this->inheritance->fileForFqn($fqn);
-        if ($file === null) {
-            $this->unresolved[$fqn] = true;
-
-            return $notRead;
+        $trait = $this->traitNamed($fqn);
+        if (!$trait instanceof TraitDeclaration) {
+            return ['reason' => 'trait_not_read', 'name' => $fqn];
         }
-        $path = $this->workspace->accessPolicy()->inspectExisting($file);
-        if ($path->value === null) {
-            return $notRead;
-        }
-        $this->dependencies[$path->value->absolute] = true;
-        $source = @file_get_contents($path->value->absolute, false, null, 0, self::MAX_PHP_BYTES + 1);
-        if ($source === false || strlen($source) > self::MAX_PHP_BYTES) {
-            return $notRead;
-        }
-        $trait = PhpClassDeclaration::findTraitInSource($source, $path->value->absolute, $this->parser);
-        if (!$trait instanceof TraitDeclaration || !ResourceObjectInheritance::declares($trait, $fqn)) {
-            return $notRead;
-        }
-        $this->files[$path->value->relative] = $path->value->absolute;
 
         foreach ($trait->traitMembers->traitMemberDeclarations as $member) {
             if ($member instanceof MethodDeclaration && ResourceClassChain::isResourceMethod($member)) {
@@ -255,7 +242,7 @@ final class ResourceClassChainReader
             }
         }
         if ($depth >= self::MAX_TRAIT_DEPTH) {
-            return $notRead;
+            return ['reason' => 'trait_not_read', 'name' => $fqn];
         }
         foreach ($this->traitNames($trait) as $name) {
             $problem = $this->traitState($name, $depth + 1);
@@ -265,6 +252,60 @@ final class ResourceClassChainReader
         }
 
         return null;
+    }
+
+    /** トレイトを PSR-4 / Composer のマップでファイルにして構文解析する。読めなければ null */
+    public function traitNamed(string $fqn): ?TraitDeclaration
+    {
+        if (array_key_exists($fqn, $this->traitDeclarations)) {
+            return $this->traitDeclarations[$fqn];
+        }
+        $this->traitDeclarations[$fqn] = null;
+
+        $file = $this->inheritance->fileForFqn($fqn);
+        if ($file === null) {
+            $this->unresolved[$fqn] = true;
+
+            return null;
+        }
+        $path = $this->workspace->accessPolicy()->inspectExisting($file);
+        if ($path->value === null) {
+            return null;
+        }
+        $this->dependencies[$path->value->absolute] = true;
+        $source = @file_get_contents($path->value->absolute, false, null, 0, self::MAX_PHP_BYTES + 1);
+        if ($source === false || strlen($source) > self::MAX_PHP_BYTES) {
+            return null;
+        }
+        $trait = PhpClassDeclaration::findTraitInSource($source, $path->value->absolute, $this->parser);
+        if (!$trait instanceof TraitDeclaration || !ResourceObjectInheritance::declares($trait, $fqn)) {
+            return null;
+        }
+        $this->files[$path->value->relative] = $path->value->absolute;
+
+        return $this->traitDeclarations[$fqn] = $trait;
+    }
+
+    /**
+     * クラスを PSR-4 / Composer のマップでファイルにして読む。親の連鎖は辿らない。読めなければ null
+     * (インターフェースや enum のファイルも、クラスではないので null)。
+     */
+    public function readClass(string $fqn): ?ChainClass
+    {
+        $fqn = ltrim($fqn, '\\');
+        $file = $this->inheritance->fileForFqn($fqn);
+        if ($file === null) {
+            $this->unresolved[$fqn] = true;
+
+            return null;
+        }
+
+        return $this->read($file, $fqn, true);
+    }
+
+    public function classNamed(string $fqn): ?ClassDeclaration
+    {
+        return $this->readClass($fqn)?->declaration;
     }
 
     private function walk(?ChainClass $first): ResourceClassChain
@@ -342,7 +383,8 @@ final class ResourceClassChainReader
         );
     }
 
-    private function parentName(ClassDeclaration $class): ?string
+    /** 親クラスの完全修飾名。親が無ければ null */
+    public function parentName(ClassDeclaration $class): ?string
     {
         $clause = ParserNodes::optional($class->classBaseClause);
         $base = $clause instanceof ClassBaseClause ? ParserNodes::optional($clause->baseClass) : null;
