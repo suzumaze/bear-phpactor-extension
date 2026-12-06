@@ -29,6 +29,7 @@ use Suzumaze\BearPhpactor\Util\BearRelationAttributeArguments;
 use Suzumaze\BearPhpactor\Util\ConstantEvaluation;
 use Suzumaze\BearPhpactor\Util\PhpClassDeclaration;
 use Suzumaze\BearPhpactor\Util\PhpAttributeName;
+use Suzumaze\BearPhpactor\Util\PhpAttributes;
 use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
 use Suzumaze\BearPhpactor\Util\StaticConstantExpression;
 
@@ -85,6 +86,7 @@ final class ResourceFactsQuery
         private int $maxCacheEntries = self::MAX_CACHE_ENTRIES,
         private ResourceCallScanner $resourceCallScanner = new ResourceCallScanner(),
         private ResourceDeclaredBodyReader $declaredBodyReader = new ResourceDeclaredBodyReader(),
+        private ResourceLayoutReader $layoutReader = new ResourceLayoutReader(),
     ) {
     }
 
@@ -231,6 +233,22 @@ final class ResourceFactsQuery
         }
         array_push($attributes, ...$this->overriddenDependsOn($chain, $evaluator));
 
+        // The layout is a class attribute; its parts are embedded by the effective onGet(), as its own #[Embed]s are.
+        $methodsIncomplete = $this->methodsIncomplete($chain, $reader);
+        $layout = $this->layoutReader->read(
+            $workspace,
+            $own,
+            $chain,
+            $resource,
+            $reader,
+            $evaluator,
+            array_keys(self::SUPPORTED_ATTRIBUTES),
+            $this->onGetEmbedRels($relations, $unresolvedRelations),
+            $methodsIncomplete,
+        );
+        array_push($relations, ...$layout->relations);
+        array_push($unresolvedRelations, ...$layout->unresolved);
+
         usort(
             $methods,
             static fn (ResourceMethodFact $left, ResourceMethodFact $right): int => $left->name <=> $right->name,
@@ -280,7 +298,9 @@ final class ResourceFactsQuery
                 $outgoingReferences,
                 $this->declaredBodyReader->read($class, $source),
                 $unresolvedRelations,
-                $this->methodsIncomplete($chain, $reader),
+                $methodsIncomplete,
+                $layout->layout,
+                $layout->attributesNotRead,
             ),
             array_map(Provenance::savedFile(...), $reader->files()),
         );
@@ -333,6 +353,26 @@ final class ResourceFactsQuery
         }
 
         return $facts;
+    }
+
+    /**
+     * The `rel`s of the `#[Embed]`s on `onGet()`, which a layout part must not repeat.
+     *
+     * @param list<ResourceRelationFact> $relations
+     * @param list<ResourceUnresolvedRelationFact> $unresolved
+     * @return list<string>
+     */
+    private function onGetEmbedRels(array $relations, array $unresolved): array
+    {
+        $rels = [];
+        foreach ([...$relations, ...$unresolved] as $relation) {
+            $isOnGetEmbed = $relation->kind === 'embed' && strcasecmp($relation->sourceMethod, 'onGet') === 0;
+            if ($isOnGetEmbed && $relation->rel !== '') {
+                $rels[] = $relation->rel;
+            }
+        }
+
+        return $rels;
     }
 
     /**
@@ -590,18 +630,7 @@ final class ResourceFactsQuery
     /** @return iterable<Attribute> */
     private function attributes(ClassDeclaration|MethodDeclaration $declaration): iterable
     {
-        foreach (is_array($declaration->attributes) ? $declaration->attributes : [] as $group) {
-            foreach ($group->getChildNodes() as $list) {
-                if (!$list instanceof DelimitedList) {
-                    continue;
-                }
-                foreach ($list->getElements() as $attribute) {
-                    if ($attribute instanceof Attribute) {
-                        yield $attribute;
-                    }
-                }
-            }
-        }
+        return PhpAttributes::of($declaration);
     }
 
     /**
@@ -769,19 +798,6 @@ final class ResourceFactsQuery
 
     private function targetUri(string $target, ResourceUri $source): ?ResourceUri
     {
-        if (preg_match('#^/(?!/)#', $target) === 1) {
-            $target = sprintf('%s://self%s', $source->scheme(), $target);
-        }
-        $uri = ResourceUri::fromString($target);
-        if ($uri === null) {
-            return null;
-        }
-        foreach (explode('/', $uri->path()) as $segment) {
-            if ($segment === '.' || $segment === '..') {
-                return null;
-            }
-        }
-
-        return $uri;
+        return ResourceTargetUri::resolve($target, $source);
     }
 }

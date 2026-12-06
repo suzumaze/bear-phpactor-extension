@@ -14,6 +14,7 @@ use Suzumaze\BearPhpactor\Semantic\Alps\AlpsQuery;
 use Suzumaze\BearPhpactor\Semantic\Contract\ContractComparison;
 use Suzumaze\BearPhpactor\Semantic\Contract\ContractComparisonQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFacts;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceRelationFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFactsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceCallScanner;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventory;
@@ -619,7 +620,12 @@ final class ProjectDiagnosticsQuery
             // The attribute is in the file that declares the method, which is a parent's for an inherited one.
             $writtenIn = $workspace->accessPolicy()->inspectExisting($relation->sourceFile)->value->relative
                 ?? $relativePath;
-            [$rangeStart, $rangeEnd] = $this->relationAttributeRange($facts, $writtenIn, $relation->byteOffset);
+            [$rangeStart, $rangeEnd] = $this->relationAttributeRange(
+                $facts,
+                $writtenIn,
+                $relation->byteOffset,
+                $relation->origin,
+            );
             $target = $this->resourceQuery->resolveInWorkspace(
                 $workspace,
                 $relation->targetUri->uri(),
@@ -690,9 +696,26 @@ final class ProjectDiagnosticsQuery
         }
     }
 
-    /** @return array{int,int} */
-    private function relationAttributeRange(ResourceFacts $facts, string $file, int $byteOffset): array
-    {
+    /**
+     * Where a relation is written: its `#[Embed]` or `#[Link]`, or the entry of the layout's EMBED it comes from.
+     *
+     * @return array{int,int}
+     */
+    private function relationAttributeRange(
+        ResourceFacts $facts,
+        string $file,
+        int $byteOffset,
+        ?string $origin = null,
+    ): array {
+        if ($origin === ResourceRelationFact::ORIGIN_LAYOUT) {
+            foreach ($facts->layout->parts ?? [] as $part) {
+                if ($part->file === $file && $part->byteStart === $byteOffset) {
+                    return [$part->byteStart, $part->byteEnd];
+                }
+            }
+
+            return [$byteOffset, $byteOffset];
+        }
         foreach ($facts->attributes as $attribute) {
             if (
                 $attribute->file === $file

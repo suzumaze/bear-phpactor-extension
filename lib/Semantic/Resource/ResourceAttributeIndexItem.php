@@ -13,6 +13,10 @@ final readonly class ResourceAttributeIndexItem
         public ResourceResolution $resource,
         public SemanticStatus $status,
         public array $attributes,
+        /** The layout the Resource declares (a class attribute that is not in `attributes`), or null */
+        public ?ResourceLayoutFact $layout = null,
+        /** @var list<string> class attributes whose class was not read, so whether they are layouts is not known */
+        public array $classAttributesNotRead = [],
     ) {
     }
 }

@@ -215,6 +215,7 @@ final class StaticConstantExpression
                 'class' => $self,
                 'file' => (string) $element->getRoot()->getUri(),
                 'byteStart' => $element->getStartPosition(),
+                'byteEnd' => $element->getEndPosition(),
                 'line' => substr_count($element->getFileContents(), "\n", 0, $element->getStartPosition()) + 1,
             ];
         }

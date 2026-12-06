@@ -84,6 +84,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   outside and a class that cannot be read stay unresolved, now with `detail` (`reason: about`, such as
   `constant_not_read: Acme\Routes::STOCK`) on the unresolved relation and the argument. This brings the private
   test application's `embed` axis from 21 disagreements to none.
+- Layouts. A class attribute whose class extends BEAR.Resource's `AbstractResourceLayout` (directly or through
+  other classes) is read as the Resource's layout: `bear/resource/describe` and `bear/resource/attributes` return
+  `layout` (`name`, `class`, the layout class's file and line, the `attribute` that declares it, `appliesToOnGet`,
+  `parts` and `problems`) and `bear/resource/attributeIndex` returns it without the parts. Each entry of the layout's
+  `EMBED` constant (found in the layout class or its parents, evaluated as an `#[Embed]` `src` is, `parent::EMBED +
+  [...]` included) is also a relation of `onGet` with `origin: "layout"`, written in the layout's file, so that
+  `bear/resource/incomingRelations` finds the pages that embed a resource through their layout. What BEAR.Resource
+  rejects when `onGet()` runs is reported as a problem and not thrown: `multiple_layouts` (no part is embedded),
+  `no_own_embed` (no class up to `AbstractResourceLayout` declares `EMBED`) and `rel_in_layout_and_method` (a part
+  and an `#[Embed]` of the effective `onGet()`, inherited ones included, share a `rel`). Like qr-graph, a layout
+  is bound to `onGet()`: `appliesToOnGet` is `false` when the class chain was read completely and has none (no
+  relations, no problems) and `"unknown"` when it could not be read and none was found. A class attribute whose
+  class (or a parent of it) could not be read is listed in `classAttributesNotRead`, never taken for "not a layout";
+  the attributes the extension reads itself and PHP's own are not looked up. An `EMBED` that cannot be evaluated
+  gives `embedUnresolved` and an unresolved relation with `origin: "layout"`, a part that is not a resource URI
+  gives `detail`. `bear/project/diagnostics` reports a missing target of a layout part once, at the entry in the
+  layout's file.
 
 ## [0.3.14] - 2026-12-03
 

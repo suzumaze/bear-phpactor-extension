@@ -54,6 +54,8 @@ use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChainQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventory;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceMethodFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceLayoutFact;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceLayoutPartFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceReference;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceReferences;
@@ -342,6 +344,7 @@ final class SemanticQueryHandler implements Handler
             fn (ResourceFacts $facts): array => [
                 'resource' => $this->resourceData($facts->resource),
                 'attributes' => array_map($this->resourceAttributeData(...), $facts->attributes),
+                ...$this->layoutMembers($facts->layout, $facts->classAttributesNotRead),
                 'argumentPolicy' => $this->attributeArgumentPolicy(),
             ],
         ));
@@ -376,6 +379,8 @@ final class SemanticQueryHandler implements Handler
                         'resource' => $this->resourceData($item->resource),
                         'status' => $item->status->value,
                         'attributes' => array_map($this->resourceAttributeData(...), $item->attributes),
+                        // the layout without its parts: describeResourceAttributes has them
+                        ...$this->layoutMembers($item->layout, $item->classAttributesNotRead, false),
                     ],
                     $index->items,
                 ),
@@ -1195,6 +1200,7 @@ final class SemanticQueryHandler implements Handler
                 $facts->methods,
             ),
             ...($facts->methodsIncomplete === null ? [] : ['methodsIncomplete' => $facts->methodsIncomplete]),
+            ...$this->layoutMembers($facts->layout, $facts->classAttributesNotRead),
             ...($facts->declaredBody === null ? [] : ['declaredBody' => [
                 'source' => 'docblock',
                 'tag' => $facts->declaredBody->tag,
@@ -1341,6 +1347,57 @@ final class SemanticQueryHandler implements Handler
         }
 
         return rtrim($this->workspace->value->root(), '/') . '/' . $method->file;
+    }
+
+    /**
+     * `layout` and `classAttributesNotRead`, each absent when there is nothing to say.
+     *
+     * @param list<string> $notRead
+     * @return array<string,mixed>
+     */
+    private function layoutMembers(?ResourceLayoutFact $layout, array $notRead, bool $withParts = true): array
+    {
+        return [
+            ...($layout === null ? [] : ['layout' => $this->layoutData($layout, $withParts)]),
+            // class attributes whose class was not read: whether they are layouts is not known
+            ...($notRead === [] ? [] : ['classAttributesNotRead' => $notRead]),
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private function layoutData(ResourceLayoutFact $layout, bool $withParts): array
+    {
+        return [
+            'name' => $layout->name,
+            'class' => $layout->class,
+            ...($layout->file === '' ? [] : ['sourcePath' => $layout->file]),
+            'line' => $layout->line,
+            // where the layout attribute is written, in the Resource class
+            'attribute' => [
+                'sourcePath' => $layout->attributeFile,
+                'byteRange' => ['start' => $layout->attributeByteStart, 'end' => $layout->attributeByteEnd],
+                'line' => $layout->attributeLine,
+            ],
+            // `true` when the Resource has an onGet(), `false` when it has none (the layout embeds nothing),
+            // `"unknown"` when the class chain could not be read completely and none was found
+            'appliesToOnGet' => $layout->appliesToOnGet ?? 'unknown',
+            ...($layout->embedDeclaredIn === null ? [] : ['embedDeclaredIn' => $layout->embedDeclaredIn]),
+            ...($layout->embedUnresolved === null ? [] : ['embedUnresolved' => $layout->embedUnresolved]),
+            ...($withParts ? ['parts' => array_map(
+                static fn (ResourceLayoutPartFact $part): array => [
+                    'rel' => $part->rel,
+                    ...($part->targetUri === null ? [] : ['targetUri' => $part->targetUri->uri()]),
+                    ...($part->template === null ? [] : ['template' => $part->template]),
+                    ...($part->detail === null ? [] : ['detail' => $part->detail]),
+                    'sourcePath' => $part->file,
+                    'byteRange' => ['start' => $part->byteStart, 'end' => $part->byteEnd],
+                    'line' => $part->line,
+                    'declaringClass' => $part->declaringClass,
+                ],
+                $layout->parts,
+            )] : ['partCount' => count($layout->parts)]),
+            'problems' => $layout->problems,
+        ];
     }
 
     /** @return array<string,mixed> */

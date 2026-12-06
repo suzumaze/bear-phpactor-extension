@@ -37,6 +37,15 @@ final readonly class ResourceFacts
          * @var array{reason:string,name:string}|null
          */
         public ?array $methodsIncomplete = null,
+        /** The layout the Resource declares as a class attribute, or null when it declares none */
+        public ?ResourceLayoutFact $layout = null,
+        /**
+         * Class attributes whose class could not be read, so that it is not known whether they are layouts: fully
+         * qualified names. Empty when every class attribute was read or is one the extension reads itself.
+         *
+         * @var list<string>
+         */
+        public array $classAttributesNotRead = [],
     ) {
     }
 }

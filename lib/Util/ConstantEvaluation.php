@@ -10,12 +10,14 @@ namespace Suzumaze\BearPhpactor\Util;
  * A value is a string, an int or an array of those (string keys only). `origins` says, for an array, where each
  * of its keys is written: the class, the file, the byte offset of the array element and its line, which is how
  * a part of a layout that came from another class's constant is still pointed at where it is written.
+ *
+ * @phpstan-type Origin array{class:string,file:string,byteStart:int,byteEnd:int,line:int}
  */
 final readonly class ConstantEvaluation
 {
     /**
      * @param string|int|array<string,mixed>|null $value
-     * @param array<string,array{class:string,file:string,byteStart:int,line:int}>|null $origins keys of an array value
+     * @param array<string,Origin>|null $origins keys of an array value
      * @param string|null $refusal why the expression was not evaluated: a stable word, then `: ` and what it is about
      * @param bool $notFound the constant is declared nowhere in the classes searched (not "could not be read")
      * @param string|null $declaredIn the class a looked-up constant is declared in
@@ -31,7 +33,7 @@ final readonly class ConstantEvaluation
 
     /**
      * @param string|int|array<string,mixed> $value
-     * @param array<string,array{class:string,file:string,byteStart:int,line:int}>|null $origins
+     * @param array<string,Origin>|null $origins
      */
     public static function of(string|int|array $value, ?array $origins = null, ?string $declaredIn = null): self
     {
