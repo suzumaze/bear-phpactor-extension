@@ -29,7 +29,8 @@ use function Amp\Promise\wait;
  * Shape of the result (what ExtensionProjection reads):
  *
  *   supportedAttributes  the attribute names the extension reports at all
- *   resources[]          uri, fqn, path, methods[], attributes[], relations[], unresolved[]
+ *   resources[]          uri, fqn, path, methods[], attributes[], relations[], unresolved[], layout, and the class
+ *                        attributes whose class was not read (so whether they are layouts is not known)
  *   duplicates[]         a class the list names under a second URI: uri, of
  *   errors[]             a resource a request failed for: uri, stage, status
  *
@@ -40,11 +41,15 @@ use function Amp\Promise\wait;
  *     arguments:list<array{name:?string,type:string,value:mixed}>,byteRange:array{start:int,end:int},
  *     file:string,line:int,declaringClass:string,origin?:string}
  * @phpstan-type RelationFacts array{kind:string,rel:string,method:string,targetUri:?string,file:string,
- *     byteOffset:int,line:int}
+ *     byteOffset:int,line:int,origin?:?string}
  * @phpstan-type UnresolvedFacts array{kind:string,rel:string,method:string,argument:string,reason:string,
- *     file:string,byteOffset:int,line:int}
+ *     file:string,byteOffset:int,line:int,origin?:?string}
+ * @phpstan-type LayoutFacts array{class:string,name:string,appliesToOnGet:?bool,
+ *     parts:list<array{rel:string,uri:?string,detail:?string}>,embedUnresolved:?string,
+ *     problems:list<array{reason:string,detail:string}>}
  * @phpstan-type ResourceEntry array{uri:string,fqn:string,path:?string,methods:list<string>,
- *     attributes:list<AttributeFacts>,relations:list<RelationFacts>,unresolved:list<UnresolvedFacts>}
+ *     attributes:list<AttributeFacts>,relations:list<RelationFacts>,unresolved:list<UnresolvedFacts>,
+ *     layout?:?LayoutFacts,classAttributesNotRead?:list<string>}
  */
 final class ExtensionFactsCollector
 {
@@ -193,6 +198,7 @@ final class ExtensionFactsCollector
                     'file' => $relative($relation->sourceFile),
                     'byteOffset' => $relation->byteOffset,
                     'line' => $relation->line,
+                    'origin' => $relation->origin,
                 ],
                 $facts->outgoingRelations,
             ),
@@ -206,9 +212,26 @@ final class ExtensionFactsCollector
                     'file' => $relative($relation->sourceFile),
                     'byteOffset' => $relation->byteOffset,
                     'line' => $relation->line,
+                    'origin' => $relation->origin,
                 ],
                 $facts->unresolvedRelations,
             ),
+            'layout' => $facts->layout === null ? null : [
+                'class' => $facts->layout->class,
+                'name' => $facts->layout->name,
+                'appliesToOnGet' => $facts->layout->appliesToOnGet,
+                'parts' => array_map(
+                    static fn ($part): array => [
+                        'rel' => $part->rel,
+                        'uri' => $part->targetUri?->uri(),
+                        'detail' => $part->detail,
+                    ],
+                    $facts->layout->parts,
+                ),
+                'embedUnresolved' => $facts->layout->embedUnresolved,
+                'problems' => $facts->layout->problems,
+            ],
+            'classAttributesNotRead' => $facts->classAttributesNotRead,
         ];
     }
 }

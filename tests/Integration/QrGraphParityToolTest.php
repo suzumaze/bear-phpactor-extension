@@ -29,7 +29,7 @@ final class QrGraphParityToolTest extends TestCase
         self::assertCount(1, $lines);
         $summary = json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR)['summary'];
         self::assertSame(10, $summary['axes']['node']['agree']);
-        self::assertSame(['layout'], $summary['notExercised']);
+        self::assertSame([], $summary['notExercised']);
         self::assertStringContainsString('extension read 10/10 resources', $stderr);
     }
 

@@ -29,6 +29,7 @@ final class ParityChecker
         'purge',
         'collection',
         'dependsOn',
+        'layout',
     ];
 
     /** What each axis compares; the summary carries these so no count is read as more than it is */
@@ -51,10 +52,11 @@ final class ParityChecker
         'collection' => 'the target is the extension\'s own resolution of the onGet #[Link(rel: \'collection\')]',
         'dependsOn' => 'onGet only; compared on the written uri argument (by name, a full URI); the extension '
             . 'does not resolve it',
+        'layout' => 'the class attribute extending AbstractResourceLayout: its class, its name and the rel and '
+            . 'target of each part of EMBED, in order (parts are not under embed, in the dump or here); the '
+            . 'extension finds it on a resource with an onGet() only, as qr-graph does, and a layout it cannot '
+            . 'read completely is counted under writtenArgumentsNotComparable, never as agreeing',
     ];
-
-    /** Dump fields no axis reads: the extension reports no such declaration */
-    private const NOT_COMPARED = ['layout'];
 
     /**
      * @param array<string,mixed> $extension the ExtensionFactsCollector result
@@ -168,14 +170,6 @@ final class ParityChecker
         }
 
         $notCompared = [];
-        foreach (self::NOT_COMPARED as $field) {
-            $count = ($fromDump['counts'][$field] ?? 0) + ($fromExtension['counts'][$field] ?? 0);
-            if ($count === 0) {
-                $notExercised[] = $field;
-            } else {
-                $notCompared[$field] = $count;
-            }
-        }
         if (!$supportsDependsOn) {
             $count = $fromDump['counts']['dependsOn'];
             if ($count === 0) {

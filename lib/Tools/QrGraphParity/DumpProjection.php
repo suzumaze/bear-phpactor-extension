@@ -13,7 +13,9 @@ namespace Suzumaze\BearPhpactor\Tools\QrGraphParity;
  *    tied to #[Cacheable], not to an onGet, and says nothing about the methods. The `implicit` value itself is
  *    qr-graph's reading of the cache and is never compared;
  *  - `cacheable`, `cacheableResponse`, `donutCache`, `httpCache`, `embed`, explicit `refresh` and `purge`,
- *    `dependsOn` (on `onGet` only) and the purges marked `collection`, each as written.
+ *    `dependsOn` (on `onGet` only) and the purges marked `collection`, each as written;
+ *  - `layout`: its class, its name and its parts in order (`rel` and `uri`). qr-graph does not list the parts under
+ *    `methods.onGet.embed`, so they are never read as `embed`.
  */
 final class DumpProjection
 {
@@ -21,7 +23,7 @@ final class DumpProjection
      * @param callable(string):?string $identity
      * @return array{facts:list<Fact>,unresolved:int,counts:array<string,int>,skipped:array<string,int>,
      *     duplicates:list<array{uri:string,of:string,class:string,source:string}>}
-     *     counts: occurrences of the fields no axis reads (layout) and of dependsOn
+     *     counts: occurrences of dependsOn
      *     duplicates: a dump resource whose URI resolves to a class an earlier dump resource already named
      */
     public function project(QrGraphDump $dump, callable $identity): array
@@ -29,7 +31,7 @@ final class DumpProjection
         $facts = [];
         $unresolved = 0;
         $duplicates = [];
-        $counts = ['dependsOn' => 0, 'layout' => 0];
+        $counts = ['dependsOn' => 0];
         $skipped = ['dependsOnOnAMethodOtherThanOnGet' => 0];
         $named = [];
         foreach ($dump->resources as $uri => $resource) {
@@ -45,7 +47,6 @@ final class DumpProjection
                 continue;
             }
             $named[$class] = $uri;
-            $counts['layout'] += isset($resource['layout']) ? 1 : 0;
             $make = static fn (string $axis, string $key, array $payload, ?string $at = null): Fact =>
                 new Fact($axis, $class, $uri, $key, $payload, $at ?? $source);
 
@@ -59,6 +60,24 @@ final class DumpProjection
             }
             if (isset($resource['httpCache'])) {
                 $facts[] = $make('httpCache', 'class', ['httpCache' => (string) $resource['httpCache']]);
+            }
+
+            if (is_array($resource['layout'] ?? null)) {
+                $layout = $resource['layout'];
+                $facts[] = $make('layout', 'layout', [
+                    'class' => (string) $layout['class'],
+                    'name' => (string) $layout['name'],
+                    'parts' => array_map(
+                        static fn (array $part): array => [
+                            'rel' => (string) $part['rel'],
+                            'uri' => (string) $part['uri'],
+                        ],
+                        array_values($layout['embed'] ?? []),
+                    ),
+                    // a layout is in the dump only where it applies (onGet() exists) and BEAR.Resource accepts it
+                    'appliesToOnGet' => true,
+                    'problems' => [],
+                ], (string) ($layout['source'] ?? $source));
             }
 
             $implied = null;

@@ -38,13 +38,15 @@ final class ParityFixtureTest extends TestCase
         }
         // Page\Index's; Product's, which Sale inherits; Offer's own and, overridden, Product's
         self::assertSame(5, $axes['dependsOn']['agree']);
+        // Page\Index's layout, whose two parts are not in its onGet() embed: neither in the dump nor here
+        self::assertSame(['compared' => 1, 'agree' => 1, 'diff' => 0], $axes['layout']);
     }
 
     public function testSummaryNamesWhatNeitherSideHasAndWhatItDoesNotCompare(): void
     {
         $summary = FixtureReports::report()['summary'];
 
-        self::assertSame(['layout'], $summary['notExercised']);
+        self::assertSame([], $summary['notExercised']);
         self::assertSame([], $summary['notCompared']);
         self::assertSame(10, $summary['dump']['resources']);
         self::assertSame(10, $summary['extension']['resources']);
@@ -345,6 +347,85 @@ final class ParityFixtureTest extends TestCase
                 ['dependsOn', 'app://self/sale', 'extension_only'],
             ],
         ];
+        yield 'layout only in the dump' => [
+            static function (array $rows): array {
+                $rows['page://self/donut']['layout'] = [
+                    'name' => 'ContentPage',
+                    'class' => 'Acme\\Parity\\Layout\\ContentPage',
+                    'source' => 'src/Layout/ContentPage.php:11',
+                    'embed' => [],
+                ];
+
+                return $rows;
+            },
+            [['layout', 'page://self/donut', 'dump_only']],
+        ];
+        yield 'layout only in the extension' => [
+            static function (array $rows): array {
+                unset($rows['page://self/index']['layout']);
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'extension_only']],
+        ];
+        yield 'layout part target differs' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['layout']['embed'][0]['uri'] = 'app://self/product';
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'differs']],
+        ];
+        yield 'layout part rel differs' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['layout']['embed'][0]['rel'] = 'shop';
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'differs']],
+        ];
+        yield 'layout part only in the dump' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['layout']['embed'][] = ['rel' => 'extra', 'uri' => 'app://self/products'];
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'differs']],
+        ];
+        yield 'layout part only in the extension' => [
+            static function (array $rows): array {
+                array_pop($rows['page://self/index']['layout']['embed']);
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'differs']],
+        ];
+        yield 'layout parts in another order' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['layout']['embed'] = array_reverse(
+                    $rows['page://self/index']['layout']['embed'],
+                );
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'differs']],
+        ];
+        yield 'layout name differs' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['layout']['name'] = 'Other';
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'differs']],
+        ];
+        yield 'layout class differs' => [
+            static function (array $rows): array {
+                $rows['page://self/index']['layout']['class'] = 'Acme\\Parity\\Layout\\Other';
+
+                return $rows;
+            },
+            [['layout', 'page://self/index', 'differs']],
+        ];
         yield 'embed target differs' => [
             static function (array $rows): array {
                 $rows['app://self/product']['methods']['onGet']['embed'][0]['uri'] = 'app://self/products';
@@ -481,22 +562,56 @@ final class ParityFixtureTest extends TestCase
         ]], $findings);
     }
 
-    public function testDumpFieldsTheExtensionDoesNotReportAreCountedNotCompared(): void
+    public function testALayoutPartIsNotAnEmbedOfOnGetAndIsComparedOnTheLayoutAxis(): void
     {
-        $report = FixtureReports::report(static function (array $rows): array {
-            $rows['page://self/donut']['layout'] = [
-                'name' => 'FooLayout',
-                'class' => 'X',
-                'source' => 'x:1',
-                'embed' => [],
+        $report = FixtureReports::report();
+
+        // two parts, and the one #[Embed] Page\Index writes: the dump lists the #[Embed] under onGet.embed only
+        self::assertSame([], $report['findings']);
+        self::assertSame(['compared' => 1, 'agree' => 1, 'diff' => 0], $report['summary']['axes']['layout']);
+        self::assertStringContainsString('parts are not under embed', $report['summary']['axisNotes']['layout']);
+
+        // a dump that listed the parts under embed as well would disagree with the extension, which does not
+        $dumped = FixtureReports::report(static function (array $rows): array {
+            $rows['page://self/index']['methods']['onGet']['embed'][] = [
+                'rel' => 'products',
+                'uri' => 'app://self/products',
             ];
 
             return $rows;
         });
+        self::assertSame([['embed', 'dump_only']], array_map(
+            static fn (array $f): array => [$f['axis'], $f['side']],
+            $dumped['findings'],
+        ));
+    }
 
-        self::assertSame([], $report['findings']);
-        self::assertSame(['layout' => 1], (array) $report['summary']['notCompared']);
-        self::assertSame([], $report['summary']['notExercised']);
+    public function testAPartWrittenAsAConstantExpressionAndAPathOnlyPartAreComparedByTheirTargets(): void
+    {
+        // `self::SHOP . 'products{?q}'` and `/contact`, resolved under the page's scheme
+        $report = FixtureReports::report(static function (array $rows): array {
+            $rows['page://self/index']['layout']['embed'][1]['uri'] = 'app://self/contact';
+
+            return $rows;
+        });
+
+        self::assertSame(
+            [[
+                'axis' => 'layout',
+                'uri' => 'page://self/index',
+                'side' => 'differs',
+                'dump' => ['parts' => [
+                    ['rel' => 'products', 'uri' => 'app://self/products'],
+                    ['rel' => 'contact', 'uri' => 'app://self/contact'],
+                ]],
+                'extension' => ['parts' => [
+                    ['rel' => 'products', 'uri' => 'app://self/products'],
+                    ['rel' => 'contact', 'uri' => 'page://self/contact'],
+                ]],
+                'source' => 'src/Layout/ContentPage.php:11',
+            ]],
+            $report['findings'],
+        );
     }
 
     public function testADependsOnTheDumpHasAndTheExtensionDoesNotIsAFinding(): void

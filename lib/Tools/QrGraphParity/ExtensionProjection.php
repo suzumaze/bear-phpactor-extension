@@ -82,6 +82,8 @@ final class ExtensionProjection
         }
         $withoutWrites = array_intersect(array_keys($methods), self::WRITE) === [];
 
+        $this->layout($resource, $class, $uri, $path, $state);
+
         $classCacheable = false;
         $classHttpCache = false;
         foreach ($attributes as $attribute) {
@@ -145,6 +147,52 @@ final class ExtensionProjection
         }
     }
 
+    /**
+     * The layout: one declaration per resource, its class, name and the rel and target of each part in order.
+     *
+     * qr-graph lists a layout only for a resource with an onGet(), so one the extension finds none for is counted
+     * apart, never a finding. A layout whose parts the extension could not all read, and a resource with a class
+     * attribute whose class was not read (so it may be a layout), are not comparable: counted, and each masks at
+     * most one dump entry, which is never taken for agreement.
+     *
+     * @param array<string,mixed> $resource
+     * @param array<string,mixed> $state
+     */
+    private function layout(array $resource, string $class, string $uri, string $path, array &$state): void
+    {
+        $layout = $resource['layout'] ?? null;
+        if ($layout === null) {
+            if (($resource['classAttributesNotRead'] ?? []) !== []) {
+                $this->unreadable($state, 'layout', $class, 'onget', 'classAttributeNotRead');
+            }
+
+            return;
+        }
+        if ($layout['embedUnresolved'] !== null) {
+            $this->unreadable($state, 'layout', $class, 'onget', 'embedNotEvaluated');
+
+            return;
+        }
+        foreach ($layout['parts'] as $part) {
+            if ($part['uri'] === null) {
+                $this->unreadable($state, 'layout', $class, 'onget', 'partNotAResourceUri');
+
+                return;
+            }
+        }
+
+        $state['facts'][] = new Fact('layout', $class, $uri, 'layout', [
+            'class' => $layout['class'],
+            'name' => $layout['name'],
+            'parts' => array_map(
+                static fn (array $part): array => ['rel' => $part['rel'], 'uri' => $part['uri']],
+                $layout['parts'],
+            ),
+            'appliesToOnGet' => $layout['appliesToOnGet'],
+            'problems' => $layout['problems'],
+        ], $path, $layout['appliesToOnGet'] !== true);
+    }
+
     /** Whether qr-graph lists a method because it carries this attribute: it reads each only where it applies */
     private function listsTheMethod(string $attribute, string $method): bool
     {
@@ -165,6 +213,10 @@ final class ExtensionProjection
     {
         $byOffset = [];
         foreach ($resource['relations'] as $relation) {
+            // A part of a layout is no `#[Embed]` of the method, and qr-graph lists it apart (`layout`).
+            if (($relation['origin'] ?? null) === 'layout') {
+                continue;
+            }
             $byOffset[$this->relationKey($relation['kind'], $relation['file'], $relation['byteOffset'])] = [
                 'rel' => $relation['rel'],
                 'target' => $relation['targetUri'],
@@ -172,6 +224,9 @@ final class ExtensionProjection
             ];
         }
         foreach ($resource['unresolved'] as $relation) {
+            if (($relation['origin'] ?? null) === 'layout') {
+                continue;
+            }
             $byOffset[$this->relationKey($relation['kind'], $relation['file'], $relation['byteOffset'])] = [
                 'rel' => $relation['rel'],
                 'target' => null,

@@ -263,7 +263,11 @@ final class ParityRun
         if ($axis === 'cacheable') {
             $this->cacheableArguments($dump, $extension);
         }
-        $difference = $axis === 'embed' ? $this->embed($dump, $extension) : null;
+        $difference = match ($axis) {
+            'embed' => $this->embed($dump, $extension),
+            'layout' => $this->layout($dump, $extension),
+            default => null,
+        };
         if ($difference === null) {
             $this->stats[$axis]['agree']++;
             $this->stats[$axis]['compared']++;
@@ -377,6 +381,58 @@ final class ParityRun
             $this->only($dump->payload, [...$differing, 'rel']),
             $this->only($extension->payload, [...$differing, 'rel', 'unresolved']),
         ];
+    }
+
+    /**
+     * The layout both sides list: the same class and name, and the same parts in the same order. The extension
+     * says whether the layout applies (it is bound to onGet(): `false` is a Resource that has none) and what
+     * BEAR.Resource would reject; either is a difference when the dump lists the layout, which qr-graph does only
+     * for a layout that applies and is accepted.
+     *
+     * @return array{array<string,mixed>,array<string,mixed>}|null
+     */
+    private function layout(Fact $dump, Fact $extension): ?array
+    {
+        $differing = [];
+        foreach (['class', 'name'] as $field) {
+            if ($dump->payload[$field] !== $extension->payload[$field]) {
+                $differing[] = $field;
+            }
+        }
+        if (!$this->sameParts($dump->payload['parts'], $extension->payload['parts'])) {
+            $differing[] = 'parts';
+        }
+        // `null` is "no onGet() found, but the class chain could not be read completely": not a disagreement
+        if ($extension->payload['appliesToOnGet'] === false) {
+            $differing[] = 'appliesToOnGet';
+        }
+        if ($extension->payload['problems'] !== []) {
+            $differing[] = 'problems';
+        }
+
+        return $differing === [] ? null : [
+            $this->only($dump->payload, $differing),
+            $this->only($extension->payload, $differing),
+        ];
+    }
+
+    /**
+     * @param list<array{rel:string,uri:string}> $dump
+     * @param list<array{rel:string,uri:string}> $extension
+     */
+    private function sameParts(array $dump, array $extension): bool
+    {
+        if (count($dump) !== count($extension)) {
+            return false;
+        }
+        foreach ($dump as $index => $part) {
+            $other = $extension[$index];
+            if ($part['rel'] !== $other['rel'] || !$this->sameResource($part['uri'], $other['uri'])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** The two URIs name one resource: the extension resolves both to one class. */

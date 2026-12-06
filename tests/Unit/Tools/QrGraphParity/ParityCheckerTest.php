@@ -485,6 +485,184 @@ final class ParityCheckerTest extends TestCase
         );
     }
 
+    public function testALayoutPartTheExtensionReadsAsAnEmbedAtTheOffsetOfAnAttributeIsNotThatAttributesRelation(): void
+    {
+        $resource = $this->resource('app://self/a', ['onGet'], [
+            $this->method('Embed', 'onGet', [['name' => 'rel', 'type' => 'string', 'value' => 'own']], 100),
+        ]);
+        $resource['relations'][] = [
+            'kind' => 'embed',
+            'rel' => 'own',
+            'method' => 'onGet',
+            'targetUri' => 'app://self/b',
+            'file' => 'src/A.php',
+            'byteOffset' => 100,
+            'line' => 12,
+            'origin' => null,
+        ];
+        // a part of the layout, in the same file at the same offset (the layout class may be this very file)
+        $resource['relations'][] = [
+            'kind' => 'embed',
+            'rel' => 'part',
+            'method' => 'onGet',
+            'targetUri' => 'app://self/c',
+            'file' => 'src/A.php',
+            'byteOffset' => 100,
+            'line' => 12,
+            'origin' => 'layout',
+        ];
+        $row = $this->row('app://self/a', ['methods' => [
+            'onGet' => ['source' => 'src/A.php:14', 'embed' => [['rel' => 'own', 'uri' => 'app://self/b']]],
+        ]]);
+
+        $report = $this->compare([$row], $this->extension([$resource]));
+
+        self::assertSame([], $report->findings);
+        self::assertSame(['compared' => 1, 'agree' => 1, 'diff' => 0], $report->summary['axes']['embed']);
+    }
+
+    /** @dataProvider layoutCases */
+    public function testLayoutCasesTheFixtureCannotProduce(
+        ?array $dumpLayout,
+        ?array $extensionLayout,
+        array $classAttributesNotRead,
+        array $expectedFindings,
+        array $expectedAxis,
+        array $expectedNotComparable,
+        int $expectedMasked,
+    ): void {
+        $resource = $this->resource('app://self/a');
+        $resource['layout'] = $extensionLayout;
+        $resource['classAttributesNotRead'] = $classAttributesNotRead;
+        $fields = $dumpLayout === null ? [] : ['layout' => $dumpLayout];
+
+        $report = $this->compare([$this->row('app://self/a', $fields)], $this->extension([$resource]));
+
+        self::assertSame($expectedFindings, array_map(
+            static fn (array $f): array => [$f['axis'], $f['side'], array_keys($f['dump'] ?? $f['extension'] ?? [])],
+            $report->findings,
+        ));
+        self::assertSame($expectedAxis, $report->summary['axes']['layout']);
+        self::assertSame($expectedNotComparable, (array) $report->summary['writtenArgumentsNotComparable']);
+        self::assertSame(
+            $expectedMasked,
+            $report->summary['skipped']['dumpEntriesBehindAnExtensionDeclarationNotComparable'],
+        );
+    }
+
+    /** @return iterable<string,array<int,mixed>> */
+    public static function layoutCases(): iterable
+    {
+        $dump = [
+            'name' => 'ContentPage',
+            'class' => 'Acme\\Layout\\ContentPage',
+            'source' => 'src/Layout/ContentPage.php:11',
+            'embed' => [['rel' => 'header', 'uri' => 'app://self/header']],
+        ];
+        $extension = [
+            'class' => 'Acme\\Layout\\ContentPage',
+            'name' => 'ContentPage',
+            'appliesToOnGet' => true,
+            'parts' => [['rel' => 'header', 'uri' => 'app://self/header', 'detail' => null]],
+            'embedUnresolved' => null,
+            'problems' => [],
+        ];
+        $agree = ['compared' => 1, 'agree' => 1, 'diff' => 0];
+        $differs = ['compared' => 1, 'agree' => 0, 'diff' => 1];
+
+        yield 'both list the same layout' => [$dump, $extension, [], [], $agree, [], 0];
+        yield 'a class that has no onGet is no layout of the dump, and is counted apart' => [
+            null,
+            ['appliesToOnGet' => false] + $extension,
+            [],
+            [],
+            ['compared' => 0, 'agree' => 0, 'diff' => 0, 'unobservable' => 1],
+            [],
+            0,
+        ];
+        yield 'a layout the dump lists on a class the extension finds no onGet in' => [
+            $dump,
+            ['appliesToOnGet' => false] + $extension,
+            [],
+            [['layout', 'differs', ['appliesToOnGet']]],
+            $differs,
+            [],
+            0,
+        ];
+        yield 'no onGet found in a class chain that could not be read is not a disagreement' => [
+            $dump,
+            ['appliesToOnGet' => null] + $extension,
+            [],
+            [],
+            $agree,
+            [],
+            0,
+        ];
+        yield 'the same without a layout in the dump is counted apart' => [
+            null,
+            ['appliesToOnGet' => null] + $extension,
+            [],
+            [],
+            ['compared' => 0, 'agree' => 0, 'diff' => 0, 'unobservable' => 1],
+            [],
+            0,
+        ];
+        yield 'a problem BEAR.Resource would reject is a difference' => [
+            $dump,
+            ['problems' => [['reason' => 'no_own_embed', 'detail' => 'X']]] + $extension,
+            [],
+            [['layout', 'differs', ['problems']]],
+            $differs,
+            [],
+            0,
+        ];
+        yield 'an EMBED the extension could not evaluate is not agreement' => [
+            $dump,
+            ['embedUnresolved' => 'unsupported_expression: function_call', 'parts' => []] + $extension,
+            [],
+            [],
+            ['compared' => 0, 'agree' => 0, 'diff' => 0],
+            ['layout' => ['embedNotEvaluated' => 1]],
+            1,
+        ];
+        yield 'a part that is not a resource URI is not agreement' => [
+            $dump,
+            ['parts' => [['rel' => 'header', 'uri' => null, 'detail' => 'not_a_string']]] + $extension,
+            [],
+            [],
+            ['compared' => 0, 'agree' => 0, 'diff' => 0],
+            ['layout' => ['partNotAResourceUri' => 1]],
+            1,
+        ];
+        yield 'a class attribute that was not read may be the layout the dump lists' => [
+            $dump,
+            null,
+            ['Acme\\Layout\\ContentPage'],
+            [],
+            ['compared' => 0, 'agree' => 0, 'diff' => 0],
+            ['layout' => ['classAttributeNotRead' => 1]],
+            1,
+        ];
+        yield 'a layout the dump lists and the extension does not know is a finding' => [
+            $dump,
+            null,
+            [],
+            [['layout', 'dump_only', ['class', 'name', 'parts', 'appliesToOnGet', 'problems']]],
+            $differs,
+            [],
+            0,
+        ];
+        yield 'a layout only the extension lists is a finding' => [
+            null,
+            $extension,
+            [],
+            [['layout', 'extension_only', ['class', 'name', 'parts', 'appliesToOnGet', 'problems']]],
+            $differs,
+            [],
+            0,
+        ];
+    }
+
     public function testAnEmbedSrcWrittenPositionallyHasNoTemplateToCompare(): void
     {
         $resource = $this->resource('app://self/a', ['onGet'], [

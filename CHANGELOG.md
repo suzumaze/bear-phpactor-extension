@@ -10,7 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `qr-graph dump` (BEAR.QueryRepositoryGraph, `meta.version` 7) on the declarations both read: the set of
   resources (and that each listed URI resolves back to its class), request methods, `#[Cacheable]` (presence, and
   the arguments written by name), `#[CacheableResponse]`, `#[DonutCache]`, `#[HttpCache]` (presence), `#[Embed]`
-  (rel, target, template), explicit `#[Refresh]` / `#[Purge]` and `#[Link(rel: 'collection')]`. It prints one
+  (rel, target, template), explicit `#[Refresh]` / `#[Purge]`, `#[DependsOn]`, `#[Link(rel: 'collection')]` and
+  the layout (class, name and the ordered rel and target of each part). It prints one
   JSON line per disagreement and a summary with per-axis counts, what each count is a count of, the written
   arguments that could not be compared and the axes nobody exercised. No dependency on `qr-graph` is added; the
   tests use a hand-written dump.

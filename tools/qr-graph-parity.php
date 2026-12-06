@@ -20,13 +20,15 @@ declare(strict_types=1);
  * and a last line `{"summary":{…}}` with, per axis, how many units were compared / agree / diff, and
  * `notExercised`: the axes (and dump fields) neither side has a single occurrence of, so that an empty axis
  * is not mistaken for an agreeing one. `notCompared` lists the dump fields the extension does not report,
- * with their count in the dump.
+ * with their count in the dump (`dependsOn`, for an extension that does not report `#[DependsOn]`).
  *
  * Axes: node (the set of resources; every listed URI must also resolve back to its class), methods, cacheable
  * (the attribute is on both sides) with cacheableArguments (the arguments the extension reports as written, by
  * name), cacheableResponse, donutCache, httpCache (presence), embed (rel, the extension's target, template as
  * written), refresh and purge (explicit entries, compared on the written `uri`), collection
- * (`#[Link(rel: 'collection')]`, the extension's target), dependsOn (when the extension reports `#[DependsOn]`).
+ * (`#[Link(rel: 'collection')]`, the extension's target), dependsOn (when the extension reports `#[DependsOn]`),
+ * layout (the class attribute extending AbstractResourceLayout: its class, name and the rel and target of each
+ * part, in order; the parts are not under `embed`, in the dump or here).
  * The summary's `axisNotes` say what each count is a count of.
  *
  * Resources are joined on the class the extension resolves a URI to, because qr-graph writes
