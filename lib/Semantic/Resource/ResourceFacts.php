@@ -33,6 +33,8 @@ final readonly class ResourceFacts
          * `parent_not_read`: a parent class that is not BEAR\Resource\ResourceObject could not be read from the
          * project's PSR-4 directories. `trait_not_read`: a used trait could not. `trait_declares_resource_method`:
          * a used trait declares an `on*` method, which replaces an inherited one and is not read here.
+         * `trait_adaptation`: a `use T { ... }` block (`as`, `insteadof`) is not read, and `helper as onGet` gives the
+         * class an `onGet()` the trait does not declare; `name` is the trait that is adapted.
          *
          * @var array{reason:string,name:string}|null
          */

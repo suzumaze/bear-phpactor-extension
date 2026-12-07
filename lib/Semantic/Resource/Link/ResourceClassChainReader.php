@@ -168,27 +168,46 @@ final class ResourceClassChainReader implements ConstantHolders
      */
     public function traitNames(ClassDeclaration|TraitDeclaration $class): array
     {
+        $names = [];
+        foreach ($this->useClauses($class) as $clause) {
+            array_push($names, ...$this->clauseNames($clause));
+        }
+
+        return $names;
+    }
+
+    /** @return list<TraitUseClause> */
+    private function useClauses(ClassDeclaration|TraitDeclaration $class): array
+    {
         $members = $class instanceof ClassDeclaration
             ? $class->classMembers->classMemberDeclarations
             : $class->traitMembers->traitMemberDeclarations;
+
+        return array_values(array_filter($members, static fn ($member): bool => $member instanceof TraitUseClause));
+    }
+
+    /** @return list<string> */
+    private function clauseNames(TraitUseClause $clause): array
+    {
+        $list = ParserNodes::optional($clause->traitNameList);
+        if (!$list instanceof DelimitedList) {
+            return [];
+        }
         $names = [];
-        foreach ($members as $member) {
-            if (!$member instanceof TraitUseClause) {
-                continue;
-            }
-            $list = ParserNodes::optional($member->traitNameList);
-            if (!$list instanceof DelimitedList) {
-                continue;
-            }
-            foreach ($list->getElements() as $name) {
-                $resolved = $name instanceof QualifiedName ? ClassNameResolution::resolve($name) : null;
-                if ($resolved !== null) {
-                    $names[] = $resolved;
-                }
+        foreach ($list->getElements() as $name) {
+            $resolved = $name instanceof QualifiedName ? ClassNameResolution::resolve($name) : null;
+            if ($resolved !== null) {
+                $names[] = $resolved;
             }
         }
 
         return $names;
+    }
+
+    /** `use T { ... }`: `as` and `insteadof` can give a trait's method any name, `onGet` included */
+    private function hasAdaptation(TraitUseClause $clause): bool
+    {
+        return ParserNodes::text($clause->semicolonOrOpenBrace, $clause->getFileContents()) === '{';
     }
 
     /**
@@ -196,16 +215,36 @@ final class ResourceClassChainReader implements ConstantHolders
      *
      * `trait_not_read`: トレイトをファイルにできなかった。`trait_declares_resource_method`: トレイトが
      * `on*` メソッドを宣言している (使うクラスのメソッドとして働くが、ここでは読まない)。
-     * 注入のためのトレイトのように `on*` を持たないものは問題にならない。
+     * `trait_adaptation`: `use T { helper as onGet; }` のように `as` / `insteadof` の組み換えがある。
+     * トレイトのメソッドに `on*` の名前を付けられるので、トレイトが `on*` を宣言していなくても、
+     * 使うクラスの `onGet()` が何かは分からない (組み換えの中身までは読まない)。名前は組み換えられたトレイト。
+     * 注入のためのトレイトのように `on*` を持たず、組み換えもないものは問題にならない。
      *
      * @return array{reason:string,name:string}|null
      */
     public function traitProblem(ChainClass $class): ?array
     {
-        foreach ($this->traitNames($class->declaration) as $name) {
-            $problem = $this->traitState($name, 0);
-            if ($problem !== null) {
-                return $problem;
+        return $this->useProblem($class->declaration, 0);
+    }
+
+    /**
+     * クラスまたはトレイトの `use` のうち、最初の問題。トレイトの問題はトレイトごとに覚えるが、`use` の組み換えは
+     * それを書いた側のものなので、ここで見る。
+     *
+     * @return array{reason:string,name:string}|null
+     */
+    private function useProblem(ClassDeclaration|TraitDeclaration $holder, int $depth): ?array
+    {
+        foreach ($this->useClauses($holder) as $clause) {
+            $names = $this->clauseNames($clause);
+            foreach ($names as $name) {
+                $problem = $this->traitState($name, $depth);
+                if ($problem !== null) {
+                    return $problem;
+                }
+            }
+            if ($this->hasAdaptation($clause)) {
+                return ['reason' => 'trait_adaptation', 'name' => $names[0] ?? ''];
             }
         }
 
@@ -244,14 +283,8 @@ final class ResourceClassChainReader implements ConstantHolders
         if ($depth >= self::MAX_TRAIT_DEPTH) {
             return ['reason' => 'trait_not_read', 'name' => $fqn];
         }
-        foreach ($this->traitNames($trait) as $name) {
-            $problem = $this->traitState($name, $depth + 1);
-            if ($problem !== null) {
-                return $problem;
-            }
-        }
 
-        return null;
+        return $this->useProblem($trait, $depth + 1);
     }
 
     /** トレイトを PSR-4 / Composer のマップでファイルにして構文解析する。読めなければ null */

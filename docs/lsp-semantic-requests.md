@@ -716,11 +716,13 @@ this extension lists the `on` + capital letter ones BEAR.Resource calls, so such
 parity check and is not read here.
 
 What cannot be read is said and never inferred. When a parent (other than `ResourceObject`) has no file, a trait
-cannot be read, or a trait declares an `on*` method (it replaces an inherited one and is not read), `describe`
-returns `methodsIncomplete: {reason, name}` with `reason` `parent_not_read`, `trait_not_read` or
-`trait_declares_resource_method`: a method that is not listed may still exist. A trait without `on*` methods, such
-as an injection trait, is not a reason. The class names that were not found are looked up again when the result
-is reused.
+cannot be read, a trait declares an `on*` method (it replaces an inherited one and is not read), or a `use` has an
+adaptation block (`use T { helper as onGet; }`, `insteadof`: the alias can give a method of the trait the name of a
+Resource method, so the block is not read and its trait, which declares no `on*` method itself, is the `name`),
+`describe` returns `methodsIncomplete: {reason, name}` with `reason` `parent_not_read`, `trait_not_read`,
+`trait_declares_resource_method` or `trait_adaptation`: a method that is not listed may still exist. A trait without
+`on*` methods that is used without an adaptation block, such as an injection trait, is not a reason. The class names
+that were not found are looked up again when the result is reused.
 
 `src` and `href` of `#[Embed]` and `#[Link]`, `uri` of `#[DependsOn]`, `#[Refresh]` and `#[Purge]`, and the
 parts of a layout may be written as an expression of constants and are then evaluated without running anything:

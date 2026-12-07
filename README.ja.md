@@ -372,7 +372,7 @@ summaryの各件数が何の件数かは`axisNotes`に書いてあります。�
   `writtenArgumentsNotComparable`に数え、それぞれdumpの1件を隠します（`skipped`）。その1件は一致とは扱いません。
 - クラスは、プロジェクトのPSR-4マップと、`vendor/`についてはComposerが生成したマップ（テキストとして読み、
   実行しません）から探します。`vendor/`がインストールされていなければ、パッケージの親クラスや定数は読めません。
-  `methodsIncomplete`（`parent_not_read`、`trait_not_read`、`trait_declares_resource_method`）は、メソッド一覧に
+  `methodsIncomplete`（`parent_not_read`、`trait_not_read`、`trait_declares_resource_method`、`trait_adaptation`）は、メソッド一覧に
   足りないメソッドがあるかもしれないことを示します。
 - クラス属性がレイアウトであるのは、そのクラスが`AbstractResourceLayout`を継承するときだけで、それにはそのクラスを
   読む必要があります。`classAttributesNotRead`は、クラス（またはその親）が読めなかった属性を列挙し、1つにつき

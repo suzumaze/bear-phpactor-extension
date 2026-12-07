@@ -390,6 +390,37 @@ PHP,
         self::assertSame('unknown', $described['layout']['appliesToOnGet']);
     }
 
+    public function testAnOnGetAliasedFromATraitLeavesTheLayoutUnknownNotAbsent(): void
+    {
+        $workspace = $this->project([
+            'src/Layout/ContentPage.php' => self::LAYOUT,
+            'src/Trait/GetTrait.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait GetTrait\n{\n"
+                . "    public function helper(): static\n    {\n        return \$this;\n    }\n}\n",
+            'src/Resource/Page/Item.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\Page;
+
+use Acme\App\Layout\ContentPage;
+use Acme\App\Trait\GetTrait;
+use BEAR\Resource\ResourceObject;
+
+#[ContentPage]
+class Item extends ResourceObject
+{
+    use GetTrait { helper as onGet; }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'page://self/item');
+
+        self::assertSame('trait_adaptation', $facts->methodsIncomplete['reason'] ?? null);
+        self::assertNotNull($facts->layout);
+        // the aliased method may be the onGet() the layout is bound to: not "no onGet()"
+        self::assertNull($facts->layout->appliesToOnGet);
+        self::assertSame([], $facts->outgoingRelations);
+    }
+
     public function testAnOnGetInheritedFromAParentIsWhatTheLayoutIsBoundTo(): void
     {
         $workspace = $this->project([

@@ -386,7 +386,7 @@ the differences from qr-graph, which reflects the loaded classes:
   `writtenArgumentsNotComparable` and each hides one dump entry (`skipped`), which is not matched.
 - Classes come from the project's PSR-4 map and, for `vendor/`, from the maps Composer generated, read as text.
   Without an installed `vendor/`, a parent or a constant of a package is not read. `methodsIncomplete`
-  (`parent_not_read`, `trait_not_read`, `trait_declares_resource_method`) says that the method list may be
+  (`parent_not_read`, `trait_not_read`, `trait_declares_resource_method`, `trait_adaptation`) says that the method list may be
   missing methods.
 - A class attribute is a layout only if its class extends `AbstractResourceLayout`, which needs that class read:
   `classAttributesNotRead` lists the attributes whose class (or a parent of it) was not, and each one masks one

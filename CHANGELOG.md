@@ -55,9 +55,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   refreshes the child. Class attributes are the Resource's own (reflection does not return a parent's), as are
   the `referencesOut` calls. `bear/resource/describe` gives each method its `sourcePath` and `declaringClass`.
   When the class chain cannot be read completely the reply says why in `methodsIncomplete`
-  (`{reason, name}`: `parent_not_read`, `trait_not_read`, `trait_declares_resource_method`): methods the
-  Resource inherits may be missing, and a trait that declares no `on*` method (an injection trait) does not
-  count. Diagnostics report a problem in an inherited `#[Embed]` or `#[Link]` once, in the file that writes it.
+  (`{reason, name}`: `parent_not_read`, `trait_not_read`, `trait_declares_resource_method`,
+  `trait_adaptation`): methods the Resource inherits may be missing, and a trait that declares no `on*` method
+  (an injection trait) does not count. Diagnostics report a problem in an inherited `#[Embed]` or `#[Link]` once, in the file that writes it.
 - `#[DependsOn]` is read on every `onGet()` up the class chain, as `DependsOnTemplates` in BEAR.QueryRepository
   and qr-graph read it: a class that overrides `onGet()` still has its parents' dependencies. The effective
   `onGet()` keeps its own as ordinary attributes; each one on an `onGet()` it overrides is reported as a
@@ -105,6 +105,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   layout's file.
 - `tools/qr-graph-parity.php` counts the `#[PurgeAll]` it finds under the summary's `notCompared.purgeAll`. qr-graph's
   dump has no field for it, so it is on no axis and is never a finding.
+- A trait method aliased to a Resource method (`use GetTrait { helper as onGet; }`) was read as "no `onGet()`":
+  the trait declares no `on*` method itself. A `use` with an adaptation block (`as`, `insteadof`) in the Resource,
+  a parent or a trait now sets `methodsIncomplete: {reason: "trait_adaptation", name}` (the adapted trait), and a
+  layout on such a class is `appliesToOnGet: "unknown"` instead of "not bound". The block itself is not read.
 
 ## [0.3.14] - 2026-12-03
 

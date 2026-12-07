@@ -575,6 +575,95 @@ PHP,
         );
     }
 
+    public function testATraitMethodAliasedToAResourceMethodIsReportedAsIncomplete(): void
+    {
+        // `helper` is no `on*` method, so the trait itself is harmless; the alias makes it Child's onGet()
+        $workspace = $this->project([
+            'src/Trait/GetTrait.php' => "<?php\nnamespace Acme\\App\\Trait;\n\n"
+                . "use BEAR\\Resource\\Annotation\\Embed;\n\ntrait GetTrait\n{\n"
+                . "    #[Embed(rel: 'x', src: 'app://self/header')]\n"
+                . "    public function helper(): static\n    {\n        return \$this;\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\GetTrait;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use GetTrait { helper as onGet; }\n}\n",
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/child');
+
+        self::assertSame([], $facts->methods);
+        self::assertSame(
+            ['reason' => 'trait_adaptation', 'name' => 'Acme\\App\\Trait\\GetTrait'],
+            $facts->methodsIncomplete,
+        );
+    }
+
+    public function testAnInsteadofOfTwoTraitsIsReportedAsIncompleteToo(): void
+    {
+        $workspace = $this->project([
+            'src/Trait/A.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait A\n{\n"
+                . "    public function run(): void\n    {\n    }\n}\n",
+            'src/Trait/B.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait B\n{\n"
+                . "    public function run(): void\n    {\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\A;\nuse Acme\\App\\Trait\\B;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use A, B { A::run insteadof B; B::run as onPost; }\n}\n",
+        ]);
+
+        self::assertSame(
+            ['reason' => 'trait_adaptation', 'name' => 'Acme\\App\\Trait\\A'],
+            $this->facts($workspace, 'app://self/child')->methodsIncomplete,
+        );
+    }
+
+    public function testAnAdaptationInATraitOfATraitIsReportedToo(): void
+    {
+        $workspace = $this->project([
+            'src/Trait/Inner.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait Inner\n{\n"
+                . "    public function helper(): void\n    {\n    }\n}\n",
+            'src/Trait/Outer.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait Outer\n{\n"
+                . "    use Inner { helper as onGet; }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\Outer;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use Outer;\n}\n",
+        ]);
+
+        self::assertSame(
+            ['reason' => 'trait_adaptation', 'name' => 'Acme\\App\\Trait\\Inner'],
+            $this->facts($workspace, 'app://self/child')->methodsIncomplete,
+        );
+    }
+
+    public function testAnAdaptationInAParentIsReportedToo(): void
+    {
+        $workspace = $this->project([
+            'src/Trait/GetTrait.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait GetTrait\n{\n"
+                . "    public function helper(): void\n    {\n    }\n}\n",
+            'src/Resource/App/Base.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\GetTrait;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "abstract class Base extends ResourceObject\n{\n    use GetTrait { helper as onGet; }\n}\n",
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+
+        self::assertSame(
+            'trait_adaptation',
+            $this->facts($workspace, 'app://self/child')->methodsIncomplete['reason'] ?? null,
+        );
+    }
+
+    public function testATraitUsedWithoutAnAdaptationBlockStaysCompleteWhenItDeclaresNoResourceMethod(): void
+    {
+        $workspace = $this->project([
+            'src/Trait/GetTrait.php' => "<?php\nnamespace Acme\\App\\Trait;\n\ntrait GetTrait\n{\n"
+                . "    public function helper(): void\n    {\n    }\n}\n",
+            'src/Resource/App/Child.php' => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+                . "use Acme\\App\\Trait\\GetTrait;\nuse BEAR\\Resource\\ResourceObject;\n\n"
+                . "class Child extends ResourceObject\n{\n    use GetTrait;\n\n"
+                . "    public function onGet(): static\n    {\n        return \$this;\n    }\n}\n",
+        ]);
+
+        self::assertNull($this->facts($workspace, 'app://self/child')->methodsIncomplete);
+    }
+
     public function testATraitNamedInAnotherCaseThanItsImportIsTheImportedTrait(): void
     {
         // PHP compares the alias of a `use` without regard to case: `use readable;` is Acme\App\Trait\Readable
