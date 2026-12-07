@@ -390,6 +390,41 @@ PHP,
         self::assertSame('unknown', $described['layout']['appliesToOnGet']);
     }
 
+    public function testARelWrittenAsAConstantCollidesWithTheLayoutsPartOfTheSameRel(): void
+    {
+        $workspace = $this->project([
+            'src/Layout/ContentPage.php' => self::LAYOUT,
+            'src/Resource/Page/Item.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\Page;
+
+use Acme\App\Layout\ContentPage;
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\ResourceObject;
+
+#[ContentPage]
+class Item extends ResourceObject
+{
+    private const REL = 'foot';
+
+    #[Embed(rel: self::REL . 'er', src: 'page://self/header')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'page://self/item');
+
+        self::assertNotNull($facts->layout);
+        self::assertSame(
+            [['reason' => 'rel_in_layout_and_method', 'detail' => 'footer']],
+            $facts->layout->problems,
+        );
+    }
+
     public function testAnOnGetAliasedFromATraitLeavesTheLayoutUnknownNotAbsent(): void
     {
         $workspace = $this->project([

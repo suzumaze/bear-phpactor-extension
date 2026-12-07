@@ -132,7 +132,10 @@ final class ExtensionProjection
                     );
                     break;
                 case 'Embed':
-                    $state['facts'][] = $this->embed($attribute, $byOffset, $class, $uri, $line, $state);
+                    $embed = $this->embed($attribute, $byOffset, $class, $uri, $line, $state);
+                    if ($embed !== null) {
+                        $state['facts'][] = $embed;
+                    }
                     break;
                 case 'Refresh':
                 case 'Purge':
@@ -213,8 +216,8 @@ final class ExtensionProjection
 
     /**
      * @param array<string,mixed> $resource
-     * @return array<string,array{rel:string,target:?string,reason:?string}> `kind|file|byteOffset` => what was
-     *     resolved
+     * @return array<string,array{rel:string,target:?string,reason:?string,argument:?string}>
+     *     `kind|file|byteOffset` => what was resolved; `argument` is the one that was not, for a relation that is not
      */
     private function relations(array $resource): array
     {
@@ -228,6 +231,7 @@ final class ExtensionProjection
                 'rel' => $relation['rel'],
                 'target' => $relation['targetUri'],
                 'reason' => null,
+                'argument' => null,
             ];
         }
         foreach ($resource['unresolved'] as $relation) {
@@ -238,6 +242,7 @@ final class ExtensionProjection
                 'rel' => $relation['rel'],
                 'target' => null,
                 'reason' => $relation['reason'],
+                'argument' => $relation['argument'],
             ];
         }
 
@@ -251,9 +256,11 @@ final class ExtensionProjection
 
     /**
      * An `#[Embed]`: the rel and target as the extension resolved them, the template as the source wrote `src`.
+     * One whose rel the extension could not read has no key to compare by, so it is counted and masks one dump
+     * entry on the method, and is no fact.
      *
      * @param array<string,mixed> $attribute
-     * @param array<string,array{rel:string,target:?string,reason:?string}> $byOffset
+     * @param array<string,array{rel:string,target:?string,reason:?string,argument:?string}> $byOffset
      * @param array<string,mixed> $state
      */
     private function embed(
@@ -263,11 +270,16 @@ final class ExtensionProjection
         string $uri,
         string $line,
         array &$state,
-    ): Fact {
+    ): ?Fact {
         $key = $this->relationKey('embed', $attribute['file'], $attribute['byteRange']['start']);
         $resolved = $byOffset[$key] ?? null;
-        $rel = $resolved['rel'] ?? $this->literal($this->named($attribute['arguments'], 'rel')) ?? '';
         $method = (string) $attribute['method'];
+        if (($resolved['argument'] ?? null) === 'rel') {
+            $this->unreadable($state, 'embed', $class, strtolower($method), 'relNotLiteral');
+
+            return null;
+        }
+        $rel = $resolved['rel'] ?? $this->literal($this->named($attribute['arguments'], 'rel')) ?? '';
         [$template, $reason] = $this->writtenUri($attribute['arguments'], 'src');
         if ($reason !== null) {
             $this->noteNotComparable($state, 'embed', $reason);
@@ -319,7 +331,7 @@ final class ExtensionProjection
      * collection purge is matched by.
      *
      * @param array<string,mixed> $attribute
-     * @param array<string,array{rel:string,target:?string,reason:?string}> $byOffset
+     * @param array<string,array{rel:string,target:?string,reason:?string,argument:?string}> $byOffset
      * @param callable(string):?string $identity
      * @param array<string,mixed> $state
      */
@@ -334,7 +346,16 @@ final class ExtensionProjection
         array &$state,
     ): void {
         $resolved = $byOffset[$this->relationKey('link', $attribute['file'], $attribute['byteRange']['start'])] ?? null;
-        if (strtolower((string) $attribute['method']) !== 'onget' || ($resolved['rel'] ?? null) !== 'collection') {
+        if (strtolower((string) $attribute['method']) !== 'onget') {
+            return;
+        }
+        if (($resolved['argument'] ?? null) === 'rel') {
+            // this link may be the collection one: it masks one dump collection, and is never taken for agreement
+            $this->unreadable($state, 'collection', $class, 'onget', 'relNotLiteral');
+
+            return;
+        }
+        if (($resolved['rel'] ?? null) !== 'collection') {
             return;
         }
         $target = $resolved['target'];

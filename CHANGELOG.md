@@ -109,6 +109,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the trait declares no `on*` method itself. A `use` with an adaptation block (`as`, `insteadof`) in the Resource,
   a parent or a trait now sets `methodsIncomplete: {reason: "trait_adaptation", name}` (the adapted trait), and a
   layout on such a class is `appliesToOnGet: "unknown"` instead of "not bound". The block itself is not read.
+- A `rel` written as an expression of constants (`#[Embed(rel: self::REL, ...)]`, `#[Link(Rels::NEXT, ...)]`) is
+  evaluated like `src`; it was read as `rel: ""`, so a layout part and an `#[Embed]` of the same `rel` did not
+  collide (`rel_in_layout_and_method`). A `rel` that cannot be read is an unresolved relation with
+  `argument: "rel"` (and no target), not a relation with an empty `rel`; the parity check counts such an embed or
+  collection link as not comparable (`relNotLiteral`) and masks one dump entry for it.
 
 ## [0.3.14] - 2026-12-03
 

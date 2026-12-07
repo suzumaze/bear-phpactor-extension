@@ -208,9 +208,15 @@ final class ResourceFactsQuery
             );
             array_push($unresolvedRelations, ...$methodUnresolved);
             $embedRels = [];
-            // An embed whose src cannot be read still sets its rel key before the method runs.
+            $embeds = false;
+            // An embed whose src cannot be read still sets its rel key before the method runs. One whose rel cannot
+            // be read sets a key too, which is not named.
             foreach ([...$methodRelations, ...$methodUnresolved] as $relation) {
-                if ($relation->kind === 'embed') {
+                if ($relation->kind !== 'embed') {
+                    continue;
+                }
+                $embeds = true;
+                if (!$relation instanceof ResourceUnresolvedRelationFact || $relation->argument !== 'rel') {
                     $embedRels[] = $relation->rel;
                 }
             }
@@ -218,7 +224,7 @@ final class ResourceFactsQuery
                 $member->getName(),
                 $this->parameters($member),
                 $this->responseShapeExtractor->extract($member, $declaring->source),
-                $embedRels === [] ? [] : array_map(
+                !$embeds ? [] : array_map(
                     static fn (array $replacement): array => [...$replacement, 'rels' => $embedRels],
                     $this->responseShapeExtractor->bodyReplacements($member, $declaring->source),
                 ),
@@ -554,12 +560,39 @@ final class ResourceFactsQuery
                 $detail = $this->refusal($evaluation);
             }
             $rel = $arguments->stringValue('rel');
+            $relExpression = $arguments->expression('rel');
+            $relDetail = null;
+            if ($rel === null && $relExpression instanceof Node) {
+                // a `rel` written as an expression is evaluated like `src`; a missing one stays the empty rel
+                $relEvaluation = $evaluator->evaluate($relExpression, $declaring->fqn);
+                $rel = $relEvaluation->string();
+                $relDetail = $this->refusal($relEvaluation);
+            }
             $targetUri = $target === null ? null : $this->targetUri($target, $resource->uri);
             if ($targetUri === null && $expression instanceof StringLiteral) {
                 // a double-quoted string with `$` in it is not a value, and says so
                 $detail = $this->refusal($evaluator->evaluate($expression, $declaring->fqn));
             }
             $line = substr_count($source, "\n", 0, $attribute->getStartPosition()) + 1;
+            if ($rel === null && $relExpression instanceof Node) {
+                // Which relation this is cannot be said, so it is no relation with rel '' (its target may be
+                // known: not enough to name it).
+                $unresolved[] = new ResourceUnresolvedRelationFact(
+                    $kind,
+                    '',
+                    $resource->uri,
+                    $methodName,
+                    'rel',
+                    'not_literal',
+                    $this->expressionText($relExpression),
+                    $declaring->file,
+                    $attribute->getStartPosition(),
+                    $line,
+                    $declaring->fqn,
+                    $relDetail,
+                );
+                continue;
+            }
             if ($targetUri === null) {
                 $unresolved[] = new ResourceUnresolvedRelationFact(
                     $kind,

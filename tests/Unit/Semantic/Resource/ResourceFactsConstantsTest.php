@@ -322,6 +322,154 @@ PHP,
         );
     }
 
+    public function testARelWrittenAsConstantsIsEvaluatedAndIsNotAnEmptyRel(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/Rels.php' => "<?php\nnamespace Acme\\App\\Resource;\n\nfinal class Rels\n{\n"
+                . "    public const NEXT = 'next';\n}\n",
+            'src/Resource/App/Item.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use Acme\App\Resource\Rels;
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\Annotation\Link;
+use BEAR\Resource\ResourceObject;
+
+class Item extends ResourceObject
+{
+    private const REL = 'foot';
+
+    #[Embed(rel: self::REL, src: 'app://self/a')]
+    #[Embed(self::REL . 'er', 'app://self/b')]
+    #[Embed(rel: 'plain', src: 'app://self/c')]
+    #[Link(rel: Rels::NEXT, href: 'app://self/d')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/item');
+
+        self::assertSame([], $facts->unresolvedRelations);
+        $rows = array_map(static fn (ResourceRelationFact $relation): array => [
+            $relation->kind,
+            $relation->rel,
+            $relation->targetUri->uri(),
+        ], $facts->outgoingRelations);
+        sort($rows);
+        self::assertSame(
+            [
+                ['embed', 'foot', 'app://self/a'],
+                ['embed', 'footer', 'app://self/b'],
+                ['embed', 'plain', 'app://self/c'],
+                ['link', 'next', 'app://self/d'],
+            ],
+            $rows,
+        );
+    }
+
+    public function testARelThatCannotBeReadIsUnresolvedForRelNotAnEmptyRel(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Item.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\Annotation\Link;
+use BEAR\Resource\ResourceObject;
+
+class Item extends ResourceObject
+{
+    #[Embed(rel: \Vendor\Lib\Rels::HEADER, src: 'app://self/a')]
+    #[Embed(rel: SOME_GLOBAL, src: self::NOT_DECLARED)]
+    #[Embed(rel: self::NUMBER, src: 'app://self/c')]
+    #[Link(rel: strtolower('NEXT'), href: 'app://self/d')]
+    #[Embed(rel: 'plain', src: 'app://self/e')]
+    public function onGet(): static
+    {
+        return $this;
+    }
+
+    private const NUMBER = 5;
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/item');
+
+        // an embed or link whose rel is not known is not a relation with rel ''
+        self::assertSame(['plain'], array_map(
+            static fn (ResourceRelationFact $relation): string => $relation->rel,
+            $facts->outgoingRelations,
+        ));
+        $rows = array_map(static fn ($unresolved): array => [
+            $unresolved->kind,
+            $unresolved->rel,
+            $unresolved->argument,
+            $unresolved->reason,
+            $unresolved->expression,
+            $unresolved->detail,
+        ], $facts->unresolvedRelations);
+        sort($rows);
+        self::assertSame(
+            [
+                ['embed', '', 'rel', 'not_literal', 'SOME_GLOBAL', 'unsupported_expression: global_constant'],
+                [
+                    'embed',
+                    '',
+                    'rel',
+                    'not_literal',
+                    '\\Vendor\\Lib\\Rels::HEADER',
+                    'constant_not_read: Vendor\\Lib\\Rels::HEADER',
+                ],
+                ['embed', '', 'rel', 'not_literal', 'self::NUMBER', 'not_a_string'],
+                ['link', '', 'rel', 'not_literal', "strtolower('NEXT')", 'unsupported_expression: function_call'],
+            ],
+            $rows,
+        );
+        // the attribute is still said to be where it is written
+        foreach ($facts->unresolvedRelations as $unresolved) {
+            self::assertSame(
+                substr_count((string) file_get_contents($unresolved->sourceFile), "\n", 0, $unresolved->byteOffset) + 1,
+                $unresolved->line,
+            );
+        }
+    }
+
+    public function testAnEmbedWhoseRelCannotBeReadStillCountsWhereTheBodyIsReplacedButNamesNoRel(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Item.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\App;
+
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\ResourceObject;
+
+class Item extends ResourceObject
+{
+    #[Embed(rel: \Vendor\Lib\Rels::HEADER, src: 'app://self/a')]
+    public function onGet(): static
+    {
+        $this->body = ['id' => 1];
+
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $facts = $this->facts($workspace, 'app://self/item');
+
+        self::assertCount(1, $facts->methods[0]->embedReplacements);
+        self::assertSame([], $facts->methods[0]->embedReplacements[0]['rels']);
+    }
+
     public function testEditingTheFileThatHoldsAConstantChangesTheTarget(): void
     {
         $workspace = $this->project([

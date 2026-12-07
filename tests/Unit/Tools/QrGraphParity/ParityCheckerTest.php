@@ -372,6 +372,67 @@ final class ParityCheckerTest extends TestCase
         self::assertSame('src/A.php:10', $report->findings[0]['source']);
     }
 
+    public function testAnEmbedWhoseRelTheExtensionCouldNotReadIsNotAnEmbedWithAnEmptyRel(): void
+    {
+        $resource = $this->resource('app://self/a', ['onGet'], [
+            $this->method('Embed', 'onGet', [['name' => 'src', 'type' => 'string', 'value' => 'app://self/b']], 100),
+        ]);
+        $resource['unresolved'][] = [
+            'kind' => 'embed',
+            'rel' => '',
+            'method' => 'onGet',
+            'argument' => 'rel',
+            'reason' => 'not_literal',
+            'file' => 'src/A.php',
+            'byteOffset' => 100,
+            'line' => 12,
+        ];
+        $row = $this->row('app://self/a', ['methods' => ['onGet' => [
+            'source' => 'src/A.php:14',
+            'embed' => [['rel' => 'stock', 'uri' => 'app://self/b']],
+        ]]]);
+
+        $report = $this->compare([$row], $this->extension([$resource]));
+
+        // no extension-side embed keyed by the empty rel, and the dump's one embed is not a finding either: it
+        // is counted as behind a declaration the extension could not read
+        self::assertSame([], $report->findings);
+        self::assertSame(
+            ['embed' => ['relNotLiteral' => 1]],
+            (array) $report->summary['writtenArgumentsNotComparable'],
+        );
+        self::assertSame(1, $report->summary['skipped']['dumpEntriesBehindAnExtensionDeclarationNotComparable']);
+        self::assertSame(['compared' => 0, 'agree' => 0, 'diff' => 0], $report->summary['axes']['embed']);
+    }
+
+    public function testALinkWhoseRelTheExtensionCouldNotReadMasksOneDumpCollection(): void
+    {
+        $resource = $this->resource('app://self/a', ['onGet', 'onPost'], [
+            $this->method('Link', 'onGet', [['name' => 'href', 'type' => 'string', 'value' => 'app://self/b']], 100),
+        ]);
+        $resource['unresolved'][] = [
+            'kind' => 'link',
+            'rel' => '',
+            'method' => 'onGet',
+            'argument' => 'rel',
+            'reason' => 'not_literal',
+            'file' => 'src/A.php',
+            'byteOffset' => 100,
+            'line' => 12,
+        ];
+        $row = $this->row('app://self/a', ['methods' => ['onPost' => ['source' => 'src/A.php:20', 'purge' => [
+            ['uri' => 'app://self/b', 'collection' => true],
+        ]]]]);
+
+        $report = $this->compare([$row], $this->extension([$resource]));
+
+        self::assertSame([], $report->findings);
+        self::assertSame(
+            ['collection' => ['relNotLiteral' => 1]],
+            (array) $report->summary['writtenArgumentsNotComparable'],
+        );
+    }
+
     public function testATargetNoResourceServesIsComparedByItsWrittenForm(): void
     {
         $resource = $this->resource('app://self/a', ['onGet'], [

@@ -558,13 +558,16 @@ runtime dependencies.
 
 A `#[Link]` or `#[Embed]` whose target is not a literal URI is not left out silently.
 `relationsOutCoverage.unresolved` lists it with `kind`, `rel`, `sourceMethod`, the
-`argument` (`src` or `href`), a `reason`, the source `expression` cut to 200 characters,
+`argument` (`src` or `href`, or `rel`: see below), a `reason`, the source `expression` cut to 200 characters,
 `sourcePath`, `byteOffset` and `line`; `unresolvedTotal` counts them. The reason is
 `not_literal` for an expression that cannot be evaluated, such as `$base . '/item{?id}'` or a global
 constant (`detail` says what stopped it, as described below), `missing` when there is
 no target argument (no `expression` then), and `invalid_uri` for a string that is not a
-Resource URI or climbs out with `..`. An unresolved embed's `rel` still counts in
-`embedReplacements`. `bear/resource/incomingRelations` and `relationsIn` return the same items
+Resource URI or climbs out with `..`. A `rel` that is not a string literal is evaluated like the target; one
+that cannot be read (`argument: "rel"`, `rel: ""`, `detail` as below) makes the attribute an unresolved relation
+with no target either, because a relation that cannot be named is no relation with an empty `rel`. A `rel` that is
+absent stays `""`. An unresolved embed still counts in `embedReplacements`, whose `rels` leaves an unreadable `rel`
+out. `bear/resource/incomingRelations` and `relationsIn` return the same items
 from every scanned Resource, because any of them may point at the target: `total` is then a
 lower bound. They return at most `limit` items, with `unresolvedTotal` and `unresolvedTruncated`.
 
@@ -724,7 +727,7 @@ Resource method, so the block is not read and its trait, which declares no `on*`
 `on*` methods that is used without an adaptation block, such as an injection trait, is not a reason. The class names
 that were not found are looked up again when the result is reused.
 
-`src` and `href` of `#[Embed]` and `#[Link]`, `uri` of `#[DependsOn]`, `#[Refresh]` and `#[Purge]`, and the
+`rel`, `src` and `href` of `#[Embed]` and `#[Link]`, `uri` of `#[DependsOn]`, `#[Refresh]` and `#[Purge]`, and the
 parts of a layout may be written as an expression of constants and are then evaluated without running anything:
 strings (single-quoted, or double-quoted without escapes and interpolation), decimal integers, `.`, `+` on arrays
 (the left side wins, in its order), array literals with string keys, parentheses, and `self::X`, `parent::X` and
@@ -762,9 +765,9 @@ is the `rel` that a part and an `#[Embed]` of the effective `onGet()`, inherited
 attribute is a layout is known only by reading its class: an attribute whose class (or a parent of it) cannot be
 read is listed in `classAttributesNotRead`, never taken for "not a layout". The attributes this extension reads
 itself (the allowlist above) and PHP's own are not looked up. `bear/project/diagnostics` reports a missing
-target of a part once, at its entry in the layout's file, however many Resources use the layout. Only `src`,
-`href` and `uri` are evaluated: a `rel` written as a constant is not, so `rel_in_layout_and_method` does not see an
-`#[Embed]` whose `rel` is one.
+target of a part once, at its entry in the layout's file, however many Resources use the layout.
+`rel_in_layout_and_method` compares the `rel` of each `#[Embed]` as evaluated, so one written as a constant is
+seen; an `#[Embed]` whose `rel` cannot be read (an unresolved relation with `argument: "rel"`) is not compared.
 
 `bear/contract/compare` compares exact name presence and deliberately does not claim
 type compatibility, semantic equivalence, or behavioral compatibility. For

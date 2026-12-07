@@ -31,7 +31,7 @@ final readonly class ResourceRelationFact
         public ?string $origin = null,
         /** @var self::RESOLVED_FROM_CONSTANTS|null */
         public ?string $resolvedFrom = null,
-        /** The `src` or `href` as evaluated, when it was written as an expression of constants */
+        /** The `src` or `href` as evaluated, when it was written as an expression of constants (not the `rel`) */
         public ?string $template = null,
     ) {
     }

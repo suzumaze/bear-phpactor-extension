@@ -393,15 +393,26 @@ PHP);
     #[Link(self::REL, '/constant-link', 'patch')]
 PHP);
 
-        // The rel is not a literal, so it stays empty; the target still comes from the 1.36 position.
+        // The first argument is the rel (1.36), and the class declares no REL that can be read: the attribute is an
+        // unresolved rel, not a relation with an empty one, and not `src` or `href` that are missing. (A constant
+        // that can be read is evaluated: see ResourceFactsConstantsTest.)
+        self::assertSame([], $this->relationRows($facts, ['']));
         self::assertSame(
             [
-                ['embed', '', 'app://self/constant-embed', 'onGet'],
-                ['link', '', 'app://self/constant-link', 'onPatch'],
+                ['embed', '', 'rel', 'not_literal', 'self::REL'],
+                ['link', '', 'rel', 'not_literal', 'self::REL'],
             ],
-            $this->relationRows($facts, ['']),
+            array_map(
+                static fn ($relation): array => [
+                    $relation->kind,
+                    $relation->rel,
+                    $relation->argument,
+                    $relation->reason,
+                    $relation->expression,
+                ],
+                $facts->unresolvedRelations,
+            ),
         );
-        self::assertSame([], $facts->unresolvedRelations);
     }
 
     public function testKeepsUnresolvedRelationsFromBear136PositionsAndValuesArrayEntries(): void
@@ -421,7 +432,8 @@ PHP);
                 ['embed', 'positionalMissing', 'src', 'missing', null],
                 ['link', 'positionalInvalid', 'href', 'invalid_uri', "'not a uri'"],
                 ['embed', 'arrayConstant', 'src', 'not_literal', "self::BASE . '/array-widget'"],
-                ['embed', '', 'src', 'not_literal', '[...self::DEFAULTS]'],
+                // a hidden key could supply the rel as well as the src; the rel, which names the relation, is reported
+                ['embed', '', 'rel', 'not_literal', '[...self::DEFAULTS]'],
             ],
             array_map(
                 static fn ($relation): array => [
