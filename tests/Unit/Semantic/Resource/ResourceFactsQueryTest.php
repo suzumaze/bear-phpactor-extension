@@ -450,6 +450,7 @@ PHP);
             "use BEAR\\RepositoryModule\\Annotation\\Cacheable;\n"
             . "use BEAR\\RepositoryModule\\Annotation\\DependsOn;\n"
             . "use BEAR\\RepositoryModule\\Annotation\\NoHttpCache;\n"
+            . "use BEAR\\RepositoryModule\\Annotation\\PurgeAll;\n"
             . 'use BEAR\\RepositoryModule\\Annotation\\RefreshCache;',
             $source,
         );
@@ -464,6 +465,7 @@ PHP);
 #[DependsOn('app://self/author', 'authorKey')]
     #[DependsOn(uri: 'app://self/tag', key: null)]
     #[RefreshCache]
+    #[PurgeAll]
 PHP,
             $source,
         );
@@ -475,7 +477,7 @@ PHP,
         self::assertInstanceOf(ResourceFacts::class, $result->value);
         $facts = [];
         foreach ($result->value->attributes as $attribute) {
-            if (in_array($attribute->name, ['DependsOn', 'NoHttpCache', 'RefreshCache'], true)) {
+            if (in_array($attribute->name, ['DependsOn', 'NoHttpCache', 'PurgeAll', 'RefreshCache'], true)) {
                 $facts[] = [
                     $attribute->name,
                     $attribute->target,
@@ -505,6 +507,7 @@ PHP,
                     'BEAR\\RepositoryModule\\Annotation\\DependsOn',
                     [['uri', 'string', 'app://self/tag'], ['key', 'null', null]],
                 ],
+                ['PurgeAll', 'method', 'onGet', 'BEAR\\RepositoryModule\\Annotation\\PurgeAll', []],
                 ['RefreshCache', 'method', 'onGet', 'BEAR\\RepositoryModule\\Annotation\\RefreshCache', []],
             ],
             $facts,

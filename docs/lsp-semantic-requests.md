@@ -671,7 +671,7 @@ the arguments it might supply are reported as unresolved instead of guessed.
 
 Resource attribute facts are deliberately allowlisted. The current set is `Alps`,
 `Cacheable`, `CacheableResponse`, `DependsOn`, `DonutCache`, `HttpCache`, `NoHttpCache`,
-`Purge`, `Refresh`, `RefreshCache`, `Embed`, `JsonSchema`, and `Link`, matched by fully
+`Purge`, `PurgeAll`, `Refresh`, `RefreshCache`, `Embed`, `JsonSchema`, and `Link`, matched by fully
 qualified class name. These are declarations as written, not a statement that they take
 effect: a `Purge` on a method that is not a write method, or a `DependsOn` on a class, is
 reported like any other but has no effect in BEAR.QueryRepository 1.21. Which cache entries a

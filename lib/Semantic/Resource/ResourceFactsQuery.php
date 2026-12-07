@@ -53,6 +53,7 @@ final class ResourceFactsQuery
         'BEAR\RepositoryModule\Annotation\HttpCache' => 'HttpCache',
         'BEAR\RepositoryModule\Annotation\NoHttpCache' => 'NoHttpCache',
         'BEAR\RepositoryModule\Annotation\Purge' => 'Purge',
+        'BEAR\RepositoryModule\Annotation\PurgeAll' => 'PurgeAll',
         'BEAR\RepositoryModule\Annotation\Refresh' => 'Refresh',
         'BEAR\RepositoryModule\Annotation\RefreshCache' => 'RefreshCache',
         'BEAR\Resource\Annotation\Embed' => 'Embed',

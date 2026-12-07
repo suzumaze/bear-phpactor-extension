@@ -296,7 +296,7 @@ install済みのversionは分からないので、属性ごとに構文だけで
 
 `bear/resource/attributes`は、Resource classとpublic `on*` methodに付いた対応属性を、
 FQN、引数、保存済みfileのbyte rangeとともに返す。対象は`Alps`、`Cacheable`、
-`CacheableResponse`、`DependsOn`、`DonutCache`、`HttpCache`、`NoHttpCache`、`Purge`、
+`CacheableResponse`、`DependsOn`、`DonutCache`、`HttpCache`、`NoHttpCache`、`Purge`、`PurgeAll`、
 `Refresh`、`RefreshCache`、`Embed`、`JsonSchema`、`Link`のallowlistである。返すのは書かれている
 宣言であり、効いているかどうかではない。たとえば書き込みmethodではないmethodの`Purge`や、classに
 付けた`DependsOn`もそのまま返すが、BEAR.QueryRepository 1.21では効果がない。書き込みでどの
