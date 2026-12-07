@@ -986,6 +986,10 @@ content hash. Repeated queries avoid reparsing unchanged PHP while same-size edi
 the same timestamp tick still invalidate the entry. The cache never changes the
 saved-file semantics of these requests.
 
+The parent classes and traits a Resource's facts are read through are parsed once and shared by every
+Resource that reads them: a bounded store (at most 128 files and 1 MiB of PHP text) holds each parse and
+hands it out again only while the file's text is byte for byte the same as the one parsed.
+
 Example JSON-RPC request:
 
 ```json

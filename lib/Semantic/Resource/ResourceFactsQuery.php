@@ -19,6 +19,7 @@ use Microsoft\PhpParser\TokenKind;
 use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ChainClass;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ChainMethod;
+use Suzumaze\BearPhpactor\Semantic\Resource\Link\ParsedClassFiles;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChain;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceClassChainReader;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticResult;
@@ -81,6 +82,9 @@ final class ResourceFactsQuery
     /** @var list<string> Least recently used to most recently used. */
     private array $cacheOrder = [];
 
+    /** The parents, traits and constant holders the Resources read, parsed once while their text is unchanged */
+    private ParsedClassFiles $parsedFiles;
+
     public function __construct(
         private ResourceQuery $resourceQuery = new ResourceQuery(),
         private Parser $parser = new Parser(),
@@ -89,7 +93,9 @@ final class ResourceFactsQuery
         private ResourceCallScanner $resourceCallScanner = new ResourceCallScanner(),
         private ResourceDeclaredBodyReader $declaredBodyReader = new ResourceDeclaredBodyReader(),
         private ResourceLayoutReader $layoutReader = new ResourceLayoutReader(),
+        ?ParsedClassFiles $parsedFiles = null,
     ) {
+        $this->parsedFiles = $parsedFiles ?? new ParsedClassFiles($parser);
     }
 
     /** @return SemanticResult<ResourceFacts|null> */
@@ -166,9 +172,10 @@ final class ResourceFactsQuery
         }
 
         // Every parent up to BEAR\Resource\ResourceObject is read, because PHP calls the method a parent declares
-        // when the Resource does not redeclare it. A fresh reader per read: its file cache never expires.
+        // when the Resource does not redeclare it. A fresh reader per read, which records what this result was
+        // read from; the parse of a parent or trait is shared, and kept only while its text is the same.
         $project = $workspace->project($path->value->relative)->value;
-        $reader = new ResourceClassChainReader($workspace, $project, $this->parser);
+        $reader = new ResourceClassChainReader($workspace, $project, $this->parser, $this->parsedFiles);
         $chain = $reader->startChain(
             $resource->fqn,
             $path->value->absolute,

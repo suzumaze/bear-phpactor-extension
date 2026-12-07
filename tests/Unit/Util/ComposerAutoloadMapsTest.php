@@ -145,6 +145,40 @@ PHP,
         );
     }
 
+    public function testThePsr4PrefixesComeLongestFirstAndEqualLengthsInFileOrder(): void
+    {
+        $root = $this->project([
+            'vendor/composer/autoload_psr4.php' => "<?php\nreturn array(\n"
+                . "    'Zed\\\\' => array(\$vendorDir . '/z/src'),\n"
+                . "    'Acme\\\\Lib\\\\Deep\\\\' => array(\$vendorDir . '/a/deep'),\n"
+                . "    'Abe\\\\' => array(\$vendorDir . '/b/src'),\n"
+                . "    'Acme\\\\Lib\\\\' => array(\$vendorDir . '/a/src'),\n);\n",
+        ]);
+
+        self::assertSame(
+            ['Acme\\Lib\\Deep\\', 'Acme\\Lib\\', 'Zed\\', 'Abe\\'],
+            ComposerAutoloadMaps::psr4LongestFirst($root),
+        );
+    }
+
+    public function testThePsr4OrderFollowsAChangedFile(): void
+    {
+        $root = $this->project([
+            'vendor/composer/autoload_psr4.php' => "<?php\nreturn array(\n"
+                . "    'Aa\\\\' => array(\$vendorDir . '/a'),\n    'Bbbb\\\\' => array(\$vendorDir . '/b'),\n);\n",
+        ]);
+        self::assertSame(['Bbbb\\', 'Aa\\'], ComposerAutoloadMaps::psr4LongestFirst($root));
+
+        file_put_contents(
+            $root . '/vendor/composer/autoload_psr4.php',
+            "<?php\nreturn array(\n    'Aa\\\\' => array(\$vendorDir . '/a'),\n"
+            . "    'Bbbb\\\\' => array(\$vendorDir . '/b'),\n    'Cccccc\\\\' => array(\$vendorDir . '/c'),\n);\n",
+        );
+
+        self::assertSame(['Cccccc\\', 'Bbbb\\', 'Aa\\'], ComposerAutoloadMaps::psr4LongestFirst($root));
+        self::assertSame([], ComposerAutoloadMaps::psr4LongestFirst($root . '/nowhere'));
+    }
+
     public function testTheClassmapServesAClassTheProjectsPsr4DoesNot(): void
     {
         $root = $this->project([

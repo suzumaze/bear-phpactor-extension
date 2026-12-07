@@ -123,6 +123,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `App\Resource\Page\ => tests/Fake/...` becomes the parent while the file that was read stays as it is, which the
   file checks alone did not see. Each class name a result was read through is recorded with its file and looked up
   again before the result is reused (as the names that did not resolve already were).
+- Reading the facts of a project parses each class file once while it is unchanged. The files a Resource is read
+  through (its parents, the traits they use, the classes of the constants it evaluates) were parsed again by every
+  Resource that shares them, so the cost grew with the number of Resources times the depth of the chain. They are now
+  kept, bounded by the number of files and their total size, and used again only while the file's text is the
+  same. The longest-prefix-first order of the PSR-4 maps of `composer.json` and `vendor/composer` is kept per file
+  signature instead of being sorted on every lookup. The facts are the same; on a 590-Resource application the
+  cold pass over every Resource went from about 2.5 s to about 2.1 s.
 
 ## [0.3.14] - 2026-12-03
 

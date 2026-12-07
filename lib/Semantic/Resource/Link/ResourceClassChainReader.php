@@ -18,7 +18,6 @@ use Suzumaze\BearPhpactor\Semantic\Resource\ResourceResolution;
 use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
 use Suzumaze\BearPhpactor\Util\ClassNameResolution;
 use Suzumaze\BearPhpactor\Util\ConstantHolders;
-use Suzumaze\BearPhpactor\Util\PhpClassDeclaration;
 use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
 
 /**
@@ -33,7 +32,6 @@ use Suzumaze\BearPhpactor\Util\ResourceObjectInheritance;
  */
 final class ResourceClassChainReader implements ConstantHolders
 {
-    private const MAX_PHP_BYTES = 2097152;
     private const MAX_DEPTH = 20;
     /** トレイトの中のトレイトを辿る深さの上限 */
     private const MAX_TRAIT_DEPTH = 8;
@@ -73,11 +71,19 @@ final class ResourceClassChainReader implements ConstantHolders
 
     private ResourceObjectInheritance $inheritance;
 
+    private ParsedClassFiles $parsed;
+
+    /**
+     * @param ParsedClassFiles|null $parsed 親クラスやトレイトの構文解析の置き場。問い合わせをまたいで共有すると、
+     *                                      同じ親を何度も解析しない。省くと、このリーダーだけのものを使う
+     */
     public function __construct(
         private WorkspaceContext $workspace,
         ?Project $project,
-        private Parser $parser = new Parser(),
+        Parser $parser = new Parser(),
+        ?ParsedClassFiles $parsed = null,
     ) {
+        $this->parsed = $parsed ?? new ParsedClassFiles($parser);
         $this->inheritance = new ResourceObjectInheritance(
             $project?->root() ?? $workspace->root(),
             $project?->psr4() ?? [],
@@ -110,7 +116,7 @@ final class ResourceClassChainReader implements ConstantHolders
             $relative,
             $source,
             $declaration,
-            $this->traitNames($declaration) !== [],
+            $this->useClauses($declaration) !== [],
         ));
     }
 
@@ -341,11 +347,7 @@ final class ResourceClassChainReader implements ConstantHolders
             return null;
         }
         $this->dependencies[$path->value->absolute] = true;
-        $source = @file_get_contents($path->value->absolute, false, null, 0, self::MAX_PHP_BYTES + 1);
-        if ($source === false || strlen($source) > self::MAX_PHP_BYTES) {
-            return null;
-        }
-        $trait = PhpClassDeclaration::findTraitInSource($source, $path->value->absolute, $this->parser);
+        $trait = $this->parsed->read($path->value->absolute)?->trait();
         if (!$trait instanceof TraitDeclaration || !ResourceObjectInheritance::declares($trait, $fqn)) {
             return null;
         }
@@ -443,12 +445,9 @@ final class ResourceClassChainReader implements ConstantHolders
             return $cached;
         }
 
-        $source = @file_get_contents($key, false, null, 0, self::MAX_PHP_BYTES + 1);
-        if ($source === false || strlen($source) > self::MAX_PHP_BYTES) {
-            return $this->classes[$key] = null;
-        }
-        $declaration = PhpClassDeclaration::findInSource($source, $key, $this->parser);
-        if (!$declaration instanceof ClassDeclaration) {
+        $parsed = $this->parsed->read($key);
+        $declaration = $parsed?->class();
+        if ($parsed === null || !$declaration instanceof ClassDeclaration) {
             return $this->classes[$key] = null;
         }
         if ($mustDeclare && !ResourceObjectInheritance::declares($declaration, $fqn)) {
@@ -461,9 +460,9 @@ final class ResourceClassChainReader implements ConstantHolders
             $fqn,
             $key,
             $path->value->relative,
-            $source,
+            $parsed->source,
             $declaration,
-            $this->traitNames($declaration) !== [],
+            $this->useClauses($declaration) !== [],
         );
     }
 

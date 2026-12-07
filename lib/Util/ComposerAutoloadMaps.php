@@ -29,7 +29,10 @@ final class ComposerAutoloadMaps
     /** One `$vendorDir . '/path'` or `$baseDir . '/path'` */
     private const PATH = '/\$(vendorDir|baseDir)\s*\.\s*\'((?:[^\'\\\\]|\\\\.)*)\'/';
 
-    /** @var array<string,array{signature:string,entries:array<string,list<string>>}> file => parsed lines */
+    /**
+     * @var array<string,array{signature:string,entries:array<string,list<string>>,order:list<string>|null}>
+     *     file => parsed lines, and the keys longest first once someone asked for that
+     */
     private static array $cache = [];
 
     private function __construct()
@@ -57,6 +60,40 @@ final class ComposerAutoloadMaps
     }
 
     /**
+     * The prefixes of `autoload_psr4.php` longest first, the order Composer tries them in (equal lengths in file
+     * order). Sorted once per version of the file: a lookup that falls through to the installed packages runs for
+     * every parent and trait of every Resource, and the list has hundreds of prefixes.
+     *
+     * @return list<string>
+     */
+    public static function psr4LongestFirst(string $root): array
+    {
+        $entries = self::entries($root, 'autoload_psr4.php', false);
+        $path = rtrim(str_replace('\\', '/', $root), '/') . '/vendor/composer/autoload_psr4.php';
+        if ($entries === [] || !isset(self::$cache[$path])) {
+            return [];
+        }
+
+        return self::$cache[$path]['order'] ??= self::longestFirst($entries);
+    }
+
+    /**
+     * @param array<string,mixed> $psr4 prefix => anything
+     * @return list<string> the keys, longest first; keys of one length keep their order in $psr4
+     */
+    public static function longestFirst(array $psr4): array
+    {
+        $prefixes = array_map('strval', array_keys($psr4));
+        $order = array_flip($prefixes);
+        usort(
+            $prefixes,
+            static fn (string $a, string $b): int => [strlen($b), $order[$a]] <=> [strlen($a), $order[$b]],
+        );
+
+        return $prefixes;
+    }
+
+    /**
      * @return array<string,list<string>> name => absolute paths
      */
     private static function entries(string $root, string $file, bool $foldCase): array
@@ -75,7 +112,7 @@ final class ComposerAutoloadMaps
         }
 
         $entries = self::parse($path, $vendor, $foldCase);
-        self::$cache[$path] = ['signature' => $signature, 'entries' => $entries];
+        self::$cache[$path] = ['signature' => $signature, 'entries' => $entries, 'order' => null];
         while (count(self::$cache) > self::MAX_CACHED_FILES) {
             unset(self::$cache[array_key_first(self::$cache)]);
         }

@@ -67,6 +67,18 @@ final class PhpClassDeclaration
         return self::findTraitInNode($parser->parseSourceFile($source, $uri));
     }
 
+    /** 構文解析済みのファイルの最初のクラス宣言。クラスが無ければ null */
+    public static function firstClass(Node $root): ?ClassDeclaration
+    {
+        return self::findInNode($root);
+    }
+
+    /** 構文解析済みのファイルの最初のトレイト宣言。トレイトが無ければ null */
+    public static function firstTrait(Node $root): ?TraitDeclaration
+    {
+        return self::findTraitInNode($root);
+    }
+
     /**
      * クラス宣言のクラス名トークンの位置を返す。クラスが無ければファイル先頭 (0,0)。
      */

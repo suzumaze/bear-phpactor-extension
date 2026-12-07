@@ -150,9 +150,12 @@ final class ResourceObjectInheritance
             }
         }
 
-        $vendor = ComposerAutoloadMaps::psr4($this->root);
-
-        return $this->inPsr4($canonicalRoot, $vendor, self::longestFirst($vendor), $fqn);
+        return $this->inPsr4(
+            $canonicalRoot,
+            ComposerAutoloadMaps::psr4($this->root),
+            ComposerAutoloadMaps::psr4LongestFirst($this->root),
+            $fqn,
+        );
     }
 
     /**
@@ -209,23 +212,7 @@ final class ResourceObjectInheritance
     /** @return list<string> psr-4 プレフィックスを長い順に (同じ長さは対応表の順) */
     private function prefixesLongestFirst(): array
     {
-        return $this->sortedPrefixes ??= self::longestFirst($this->psr4);
-    }
-
-    /**
-     * @param array<string,list<string>> $psr4
-     * @return list<string>
-     */
-    private static function longestFirst(array $psr4): array
-    {
-        $prefixes = array_map('strval', array_keys($psr4));
-        $order = array_flip($prefixes);
-        usort(
-            $prefixes,
-            static fn (string $a, string $b): int => [strlen($b), $order[$a]] <=> [strlen($a), $order[$b]],
-        );
-
-        return $prefixes;
+        return $this->sortedPrefixes ??= ComposerAutoloadMaps::longestFirst($this->psr4);
     }
 
     private function contains(string $root, string $path): bool

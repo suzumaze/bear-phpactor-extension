@@ -554,6 +554,86 @@ PHP,
         self::assertSame($parses, $parser->parseCount);
     }
 
+    public function testAParentAndATraitTwoResourcesShareAreParsedOnce(): void
+    {
+        $workspace = $this->sharedParentProject();
+        $parser = new CountingParser();
+        $query = new ResourceFactsQuery(parser: $parser);
+
+        $first = $query->describeInWorkspace($workspace, 'app://self/one');
+        $afterFirst = $parser->parseCount;
+        $second = $query->describeInWorkspace($workspace, 'app://self/two');
+
+        // each Resource's own file, the parent and the trait once; the second Resource reads the parent and the
+        // trait from what the first one left
+        self::assertSame(3, $afterFirst);
+        self::assertSame(4, $parser->parseCount);
+        self::assertInstanceOf(ResourceFacts::class, $second->value);
+        self::assertSame(['onGet', 'onPut'], array_column($this->rows($second->value->methods, ['name']), 'name'));
+        // what was read is still the evidence of the one that did not parse it
+        foreach ([$first, $second] as $result) {
+            self::assertSame(
+                ['src/Inject/LoggerInject.php', 'src/Resource/App/Base.php'],
+                array_values(array_filter(
+                    array_unique(array_map(static fn ($p): string => (string) $p->path, $result->provenance)),
+                    static fn (string $path): bool => !str_contains($path, 'One') && !str_contains($path, 'Two'),
+                )),
+            );
+        }
+    }
+
+    public function testAParentThatTwoResourcesShareIsReadAgainWhenItChangesWithTheSameSizeAndTime(): void
+    {
+        $workspace = $this->sharedParentProject();
+        // no result is reused, so what is served from a cache is the parse of the parent
+        $query = new ResourceFactsQuery(maxCacheEntries: 0);
+        $targets = static fn (ResourceFacts $facts): array => array_map(
+            static fn ($relation): string => $relation->targetUri->uri(),
+            $facts->outgoingRelations,
+        );
+
+        self::assertContains(
+            'app://self/authors/1',
+            $targets($this->factsOf($query, $workspace, 'app://self/one')),
+        );
+
+        $file = $this->root . '/src/Resource/App/Base.php';
+        $modified = filemtime($file);
+        self::assertIsInt($modified);
+        $source = (string) file_get_contents($file);
+        $changed = str_replace('/authors/1', '/authors/2', $source);
+        self::assertSame(strlen($source), strlen($changed));
+        file_put_contents($file, $changed);
+        touch($file, $modified);
+
+        foreach (['app://self/one', 'app://self/two'] as $uri) {
+            $after = $targets($this->factsOf($query, $workspace, $uri));
+            self::assertContains('app://self/authors/2', $after);
+            self::assertNotContains('app://self/authors/1', $after);
+        }
+    }
+
+    public function testEditingAParentRefreshesEveryCachedResourceThatReadItFromTheSharedParse(): void
+    {
+        $workspace = $this->sharedParentProject();
+        $query = new ResourceFactsQuery();
+        $this->factsOf($query, $workspace, 'app://self/one');
+        $this->factsOf($query, $workspace, 'app://self/two');
+
+        $file = $this->root . '/src/Resource/App/Base.php';
+        file_put_contents($file, str_replace('/authors/1', '/authors/22', (string) file_get_contents($file)));
+
+        foreach (['app://self/one', 'app://self/two'] as $uri) {
+            self::assertContains(
+                'app://self/authors/22',
+                array_map(
+                    static fn ($relation): string => $relation->targetUri->uri(),
+                    $this->factsOf($query, $workspace, $uri)->outgoingRelations,
+                ),
+            );
+        }
+    }
+
     public function testTheParentsFileIsAmongTheEvidence(): void
     {
         $workspace = $this->project([
@@ -843,6 +923,37 @@ PHP,
         ]);
 
         self::assertNull($this->facts($workspace, 'app://self/child')->methodsIncomplete);
+    }
+
+    /** Two Resources that extend one parent, which uses one injection trait */
+    private function sharedParentProject(): WorkspaceContext
+    {
+        $resource = static fn (string $name): string => "<?php\nnamespace Acme\\App\\Resource\\App;\n\n"
+            . "class {$name} extends Base {}\n";
+
+        return $this->project([
+            'src/Inject/LoggerInject.php' => "<?php\nnamespace Acme\\App\\Inject;\n\ntrait LoggerInject\n{\n"
+                . "    public function setLogger(object \$logger): void\n    {\n    }\n}\n",
+            'src/Resource/App/Base.php' => str_replace(
+                ["use BEAR\\Resource\\ResourceObject;\n", "abstract class Base extends ResourceObject\n{\n"],
+                [
+                    "use Acme\\App\\Inject\\LoggerInject;\nuse BEAR\\Resource\\ResourceObject;\n",
+                    "abstract class Base extends ResourceObject\n{\n    use LoggerInject;\n\n",
+                ],
+                self::PARENT,
+            ),
+            'src/Resource/App/One.php' => $resource('One'),
+            'src/Resource/App/Two.php' => $resource('Two'),
+        ]);
+    }
+
+    private function factsOf(ResourceFactsQuery $query, WorkspaceContext $workspace, string $uri): ResourceFacts
+    {
+        $result = $query->describeInWorkspace($workspace, $uri);
+
+        self::assertInstanceOf(ResourceFacts::class, $result->value);
+
+        return $result->value;
     }
 
     /**
