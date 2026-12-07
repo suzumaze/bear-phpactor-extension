@@ -114,6 +114,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   collide (`rel_in_layout_and_method`). A `rel` that cannot be read is an unresolved relation with
   `argument: "rel"` (and no target), not a relation with an empty `rel`; the parity check counts such an embed or
   collection link as not comparable (`relNotLiteral`) and masks one dump entry for it.
+- `self::X` (or `Resource::X`) in a Resource's attribute is read from the Resource's own file. The class was looked up
+  again by name through PSR-4, so when `autoload-dev` maps the same namespace to a directory of fakes and both
+  directories declare the class, the constant came from the fake's file. The Resource and the parents the chain was
+  read through are answered from the files they were read from; other classes are still found through PSR-4.
 
 ## [0.3.14] - 2026-12-03
 

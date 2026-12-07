@@ -45,6 +45,14 @@ final class ResourceClassChainReader implements ConstantHolders
     /** @var array<string,ResourceClassChain> */
     private array $chains = [];
 
+    /**
+     * 連鎖として読んだクラス (Resource 自身とその親)。小文字の完全修飾名 => クラス。同じ名前を別のファイルが名乗った
+     * (autoload-dev が同じ名前空間を tests/ のファイルに向ける、など) ときは false で、その名前は PSR-4 に任せる。
+     *
+     * @var array<string,ChainClass|false>
+     */
+    private array $chained = [];
+
     /** @var array<string,string> workspace からの相対パス => 絶対パス (構文解析できたもの) */
     private array $files = [];
 
@@ -114,6 +122,17 @@ final class ResourceClassChainReader implements ConstantHolders
         $this->dependencies[$first->file] = true;
 
         return $this->walk($first);
+    }
+
+    private function chained(ChainClass $class): void
+    {
+        $name = strtolower($class->fqn);
+        $known = $this->chained[$name] ?? null;
+        if ($known === null) {
+            $this->chained[$name] = $class;
+        } elseif ($known !== false && $known->file !== $class->file) {
+            $this->chained[$name] = false;
+        }
     }
 
     /**
@@ -320,12 +339,19 @@ final class ResourceClassChainReader implements ConstantHolders
     }
 
     /**
-     * クラスを PSR-4 / Composer のマップでファイルにして読む。親の連鎖は辿らない。読めなければ null
-     * (インターフェースや enum のファイルも、クラスではないので null)。
+     * クラスを読む。親の連鎖は辿らない。読めなければ null (インターフェースや enum のファイルも、クラスではないので null)。
+     *
+     * 連鎖として読んだクラス (Resource 自身とその親) は、そのとき読んだファイルのまま答える。名前から PSR-4 で
+     * 引き直すと、autoload-dev が同じ名前空間を tests/ に向けているときに別のファイルのクラスが返り、Resource
+     * の `self::SRC` がテスト用の複製の値になる。それ以外のクラスは PSR-4 / Composer のマップでファイルにする。
      */
     public function readClass(string $fqn): ?ChainClass
     {
         $fqn = ltrim($fqn, '\\');
+        $chained = $this->chained[strtolower($fqn)] ?? null;
+        if ($chained instanceof ChainClass) {
+            return $chained;
+        }
         $file = $this->inheritance->fileForFqn($fqn);
         if ($file === null) {
             $this->unresolved[$fqn] = true;
@@ -349,6 +375,7 @@ final class ResourceClassChainReader implements ConstantHolders
         $class = $first;
         while ($class !== null) {
             $classes[] = $class;
+            $this->chained($class);
             $visited[strtolower($class->fqn)] = true;
             $parent = $this->parentName($class->declaration);
             if ($parent === null || $parent === self::RESOURCE_OBJECT) {

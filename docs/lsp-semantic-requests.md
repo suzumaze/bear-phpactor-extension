@@ -733,7 +733,8 @@ strings (single-quoted, or double-quoted without escapes and interpolation), dec
 (the left side wins, in its order), array literals with string keys, parentheses, and `self::X`, `parent::X` and
 `Fqcn::X` for a constant of a readable class, looked up in the class, its parents and the traits it uses. `self::`
 is the class that writes the attribute, so a child that redeclares a constant does not change what its parent's
-attribute reads. An evaluated relation has `resolvedFrom: "constant_expression"` and `template`, the evaluated
+attribute reads, and the Resource and its parents are read from the files the chain was read from (a class of the same
+name in another autoload directory, such as a fake under `autoload-dev`, is not looked up for them). An evaluated relation has `resolvedFrom: "constant_expression"` and `template`, the evaluated
 text with its `{?id}`; the attribute argument stays `{type: "dynamic"}` as written and gains `evaluated: {value,
 resolvedFrom}` and the `expression` it was read from. Refused, with `detail` (`reason: about`) on the
 unresolved relation (`relationsOutCoverage.unresolved`) and on the argument: floats, booleans, `null`, `::class`,

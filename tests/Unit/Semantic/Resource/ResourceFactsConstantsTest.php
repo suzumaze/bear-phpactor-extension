@@ -470,6 +470,76 @@ PHP,
         self::assertSame([], $facts->methods[0]->embedReplacements[0]['rels']);
     }
 
+    public function testAConstantOfTheResourceItselfIsReadFromItsOwnFileNotFromAClassOfTheSameName(): void
+    {
+        // autoload-dev maps the same namespace to a directory of fakes, and both directories declare the class
+        $workspace = $this->project([
+            'composer.json' => '{"autoload":{"psr-4":{"Acme\\\\App\\\\":"src/"}},'
+                . '"autoload-dev":{"psr-4":{"Acme\\\\App\\\\Resource\\\\Page\\\\":"tests/Fake/Resource/Page"}}}',
+            'src/Resource/Page/Shadowed.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\Page;
+
+use BEAR\Resource\Annotation\Embed;
+use BEAR\Resource\ResourceObject;
+
+class Shadowed extends ResourceObject
+{
+    public const SRC = 'page://self/header';
+
+    #[Embed(rel: 'self', src: self::SRC)]
+    #[Embed(rel: 'named', src: Shadowed::SRC . '{?id}')]
+    #[Embed(rel: 'qualified', src: \Acme\App\Resource\Page\Shadowed::SRC)]
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+            'tests/Fake/Resource/Page/Shadowed.php' => <<<'PHP'
+<?php
+namespace Acme\App\Resource\Page;
+
+use BEAR\Resource\ResourceObject;
+
+class Shadowed extends ResourceObject
+{
+    public const SRC = 'page://self/footer';
+
+    public function onGet(): static
+    {
+        return $this;
+    }
+}
+PHP,
+        ]);
+
+        $result = (new ResourceFactsQuery())->describeInWorkspace($workspace, 'page://self/shadowed');
+        $facts = $result->value;
+
+        self::assertInstanceOf(ResourceFacts::class, $facts);
+        self::assertSame('src/Resource/Page/Shadowed.php', substr($facts->resource->file, strlen($this->root) + 1));
+        self::assertSame([], $facts->unresolvedRelations);
+        $rows = array_map(static fn (ResourceRelationFact $relation): array => [
+            $relation->rel,
+            $relation->targetUri->uri(),
+        ], $facts->outgoingRelations);
+        sort($rows);
+        self::assertSame(
+            [
+                ['named', 'page://self/header'],
+                ['qualified', 'page://self/header'],
+                ['self', 'page://self/header'],
+            ],
+            $rows,
+        );
+        // the fake's file was not read for the Resource's own constant
+        self::assertNotContains('tests/Fake/Resource/Page/Shadowed.php', array_map(
+            static fn ($provenance): string => (string) $provenance->path,
+            $result->provenance,
+        ));
+    }
+
     public function testEditingTheFileThatHoldsAConstantChangesTheTarget(): void
     {
         $workspace = $this->project([
