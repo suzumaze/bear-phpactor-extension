@@ -103,6 +103,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gives `embedUnresolved` and an unresolved relation with `origin: "layout"`, a part that is not a resource URI
   gives `detail`. `bear/project/diagnostics` reports a missing target of a layout part once, at the entry in the
   layout's file.
+- `tools/qr-graph-parity.php` counts the `#[PurgeAll]` it finds under the summary's `notCompared.purgeAll`. qr-graph's
+  dump has no field for it, so it is on no axis and is never a finding.
 
 ## [0.3.14] - 2026-12-03
 

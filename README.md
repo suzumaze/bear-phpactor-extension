@@ -370,8 +370,9 @@ What each count in the summary is a count of is in its `axisNotes`; the ones tha
   parts are not under `embed`, in the dump or in the extension. qr-graph lists a layout only on a resource that
   has an `onGet()` and that BEAR.Resource accepts, so an extension layout without one is `unobservable`, and one
   with a problem (`multiple_layouts`, `no_own_embed`, `rel_in_layout_and_method`) is a difference.
-- `notExercised` lists the axes neither side has a single declaration of, and `notCompared` the dump fields the
-  extension does not report (none at present).
+- `notExercised` lists the axes neither side has a single declaration of, and `notCompared` what only one side
+  reports: the dump fields the extension does not report (none at present) and `purgeAll`, the number of
+  `#[PurgeAll]` the extension found, which qr-graph's dump has no field for.
 
 Where the extension reads less than PHP does, it says so, and the check never counts that as agreement. These are
 the differences from qr-graph, which reflects the loaded classes:

@@ -171,7 +171,9 @@ final class ParityChecker
             }
         }
 
-        $notCompared = [];
+        // what the dump has and the extension does not report (dependsOn), and what the extension reports and the
+        // dump has no field for (purgeAll); either way it is counted, never compared
+        $notCompared = $fromExtension['notCompared'];
         if (!$supportsDependsOn) {
             $count = $fromDump['counts']['dependsOn'];
             if ($count === 0) {

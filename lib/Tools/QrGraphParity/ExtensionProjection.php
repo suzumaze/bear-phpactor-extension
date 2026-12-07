@@ -23,9 +23,10 @@ final class ExtensionProjection
      * @param array<string,mixed> $extension the ExtensionFactsCollector result
      * @param callable(string):?string $identity the class a resource URI resolves to, or null
      * @return array{facts:list<Fact>,unreadable:array<string,int>,skipped:array<string,int>,
-     *     notComparable:array<string,array<string,int>>,supports:array<string,bool>}
+     *     notComparable:array<string,array<string,int>>,notCompared:array<string,int>,supports:array<string,bool>}
      *     unreadable: `axis|class|method` => how many declarations the extension reports but cannot compare
      *     notComparable: axis => reason => written arguments left out of the comparison
+     *     notCompared: what the extension reports and the dump has no field for (`purgeAll`) => how many
      */
     public function project(array $extension, callable $identity): array
     {
@@ -35,6 +36,7 @@ final class ExtensionProjection
             'unreadable' => [],
             'skipped' => ['refreshPurgeOnNonWriteMethod' => 0, 'httpCacheOnAMethod' => 0],
             'notComparable' => [],
+            'notCompared' => [],
         ];
         foreach ($extension['resources'] as $resource) {
             $this->resource($resource, $identity, $state);
@@ -91,6 +93,11 @@ final class ExtensionProjection
             $line = $at($attribute['line'], $attribute['file'] ?? null);
             $method = (string) $attribute['method'];
             $lower = strtolower($method);
+            if ($name === 'PurgeAll') {
+                // qr-graph does not report it (it is on no axis), so it is counted, never compared
+                $state['notCompared']['purgeAll'] = ($state['notCompared']['purgeAll'] ?? 0) + 1;
+                continue;
+            }
             if ($attribute['target'] === 'class') {
                 if ($name === 'Cacheable' && !$classCacheable) {
                     $classCacheable = true;

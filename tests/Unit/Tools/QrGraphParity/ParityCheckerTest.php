@@ -165,6 +165,33 @@ final class ParityCheckerTest extends TestCase
         self::assertSame(['compared' => 1, 'agree' => 1, 'diff' => 0], $report->summary['axes']['refresh']);
     }
 
+    public function testAPurgeAllTheDumpHasNoFieldForIsCountedAsNotComparedAndIsNoFinding(): void
+    {
+        // qr-graph's dump has nothing to compare #[PurgeAll] with, on a method or on the class
+        $class = $this->method('PurgeAll', null, []);
+        $class['target'] = 'class';
+        $resource = $this->resource('app://self/a', ['onGet'], [$this->method('PurgeAll', 'onGet', []), $class]);
+
+        $report = $this->compare([$this->row('app://self/a', [])], $this->extension([$resource]));
+
+        self::assertSame([], $report->findings);
+        self::assertSame(['purgeAll' => 2], (array) $report->summary['notCompared']);
+        // it is on no axis: nothing about it is counted as compared or agreeing
+        foreach ($report->summary['axes'] as $axis) {
+            self::assertSame(0, $axis['diff']);
+        }
+    }
+
+    public function testNothingIsNotComparedWhenTheExtensionReportsNoPurgeAll(): void
+    {
+        $report = $this->compare(
+            [$this->row('app://self/a', [])],
+            $this->extension([$this->resource('app://self/a')]),
+        );
+
+        self::assertArrayNotHasKey('purgeAll', (array) $report->summary['notCompared']);
+    }
+
     public function testRefreshAndPurgeOnOnGetAreNotReadAndDoNotListTheMethod(): void
     {
         $resource = $this->resource('app://self/a', ['onGet'], [

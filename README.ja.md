@@ -357,8 +357,9 @@ summaryの各件数が何の件数かは`axisNotes`に書いてあります。�
   dumpでも拡張でも`embed`には入りません。qr-graphがレイアウトを列挙するのは、`onGet()`があり、BEAR.Resourceが
   受け付けるリソースだけなので、`onGet()`のない拡張側のレイアウトは`unobservable`、問題
   （`multiple_layouts`、`no_own_embed`、`rel_in_layout_and_method`）のあるものは食い違いです。
-- `notExercised`は、どちらの側にも宣言が1つもない軸を、`notCompared`は、拡張が報告しないdumpのフィールドを
-  列挙します（現在はありません）。
+- `notExercised`は、どちらの側にも宣言が1つもない軸を、`notCompared`は、片側しか報告しないものを列挙します。
+  拡張が報告しないdumpのフィールド（現在はありません）と、qr-graphのdumpにフィールドがない`purgeAll`
+  （拡張が見つけた`#[PurgeAll]`の数）です。
 
 拡張がPHPより読めないところは、そう伝え、照合はそれを一致と数えません。qr-graphは読み込んだクラスを
 リフレクションするので、次の違いがあります。
