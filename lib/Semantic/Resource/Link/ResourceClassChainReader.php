@@ -62,6 +62,9 @@ final class ResourceClassChainReader implements ConstantHolders
     /** @var array<string,true> ファイルに解決できなかった完全修飾名 */
     private array $unresolved = [];
 
+    /** @var array<string,string> ファイルに解決できた完全修飾名 => 絶対パス (名前から引いたものだけ。連鎖の起点は含まない) */
+    private array $resolved = [];
+
     /** @var array<string,array{reason:string,name:string}|null> トレイトの完全修飾名 => 問題 */
     private array $traits = [];
 
@@ -170,6 +173,21 @@ final class ResourceClassChainReader implements ConstantHolders
     {
         $names = array_keys($this->unresolved);
         sort($names);
+
+        return $names;
+    }
+
+    /**
+     * 名前から引いてファイルに解決できた親クラス・トレイト・定数のクラスの、完全修飾名 => 絶対パス。
+     * 後から psr-4 のより長いプレフィックスの下に同じ名前のファイルができると、Composer はそちらを読む。
+     * 結果を覚えておく側が、今も同じファイルに解決されるかを確かめるために使う。
+     *
+     * @return array<string,string>
+     */
+    public function resolvedNames(): array
+    {
+        $names = $this->resolved;
+        ksort($names);
 
         return $names;
     }
@@ -314,10 +332,8 @@ final class ResourceClassChainReader implements ConstantHolders
         }
         $this->traitDeclarations[$fqn] = null;
 
-        $file = $this->inheritance->fileForFqn($fqn);
+        $file = $this->fileFor($fqn);
         if ($file === null) {
-            $this->unresolved[$fqn] = true;
-
             return null;
         }
         $path = $this->workspace->accessPolicy()->inspectExisting($file);
@@ -352,14 +368,25 @@ final class ResourceClassChainReader implements ConstantHolders
         if ($chained instanceof ChainClass) {
             return $chained;
         }
-        $file = $this->inheritance->fileForFqn($fqn);
+        $file = $this->fileFor($fqn);
         if ($file === null) {
-            $this->unresolved[$fqn] = true;
-
             return null;
         }
 
         return $this->read($file, $fqn, true);
+    }
+
+    /** 名前をファイルにする。引けた先も引けなかったことも、結果を覚える側のために控える */
+    private function fileFor(string $fqn): ?string
+    {
+        $file = $this->inheritance->fileForFqn($fqn);
+        if ($file === null) {
+            $this->unresolved[$fqn] = true;
+        } else {
+            $this->resolved[$fqn] = $file;
+        }
+
+        return $file;
     }
 
     public function classNamed(string $fqn): ?ClassDeclaration
@@ -386,10 +413,7 @@ final class ResourceClassChainReader implements ConstantHolders
                 break;
             }
             $cycle = isset($visited[strtolower($parent)]);
-            $file = $cycle ? null : $this->inheritance->fileForFqn($parent);
-            if ($file === null && !$cycle) {
-                $this->unresolved[$parent] = true;
-            }
+            $file = $cycle ? null : $this->fileFor($parent);
             $class = $file === null ? null : $this->read($file, $parent, true);
             if ($class === null) {
                 $missingParent = $parent;

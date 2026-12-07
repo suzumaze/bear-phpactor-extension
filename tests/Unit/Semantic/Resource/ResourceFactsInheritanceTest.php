@@ -498,6 +498,62 @@ PHP,
         self::assertNull($second->value->methodsIncomplete);
     }
 
+    public function testAFileUnderALongerPrefixThatNowShadowsAParentRefreshesTheCachedChild(): void
+    {
+        // Composer tries the longest prefix first, so a file that appears under autoload-dev's
+        // `Acme\App\Resource\App\ => tests/Fake` is now the parent, while the one that was read is untouched
+        $workspace = $this->project([
+            'composer.json' => '{"autoload":{"psr-4":{"Acme\\\\App\\\\":"src/"}},'
+                . '"autoload-dev":{"psr-4":{"Acme\\\\App\\\\Resource\\\\App\\\\":"tests/Fake"}}}',
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+        $query = new ResourceFactsQuery();
+
+        $first = $query->describeInWorkspace($workspace, 'app://self/child');
+        self::assertInstanceOf(ResourceFacts::class, $first->value);
+        self::assertSame(['onGet', 'onPut'], array_column($this->rows($first->value->methods, ['name']), 'name'));
+
+        self::assertTrue(mkdir($this->root . '/tests/Fake', 0777, true));
+        file_put_contents(
+            $this->root . '/tests/Fake/Base.php',
+            "<?php\nnamespace Acme\\App\\Resource\\App;\n\nuse BEAR\\Resource\\ResourceObject;\n\n"
+            . "abstract class Base extends ResourceObject\n{\n}\n",
+        );
+
+        $second = $query->describeInWorkspace($workspace, 'app://self/child');
+
+        self::assertInstanceOf(ResourceFacts::class, $second->value);
+        self::assertSame([], $second->value->methods, 'the parent is now the one under the longer prefix');
+        self::assertNull($second->value->methodsIncomplete);
+        self::assertSame(
+            ['src/Resource/App/Child.php', 'tests/Fake/Base.php'],
+            array_values(array_unique(array_map(static fn ($p): string => (string) $p->path, $second->provenance))),
+        );
+        // and a fresh query agrees with the refreshed one
+        self::assertSame(
+            [],
+            (new ResourceFactsQuery())->describeInWorkspace($workspace, 'app://self/child')->value?->methods,
+        );
+    }
+
+    public function testAParentThatStillResolvesToTheSameFileIsServedFromTheCache(): void
+    {
+        $workspace = $this->project([
+            'src/Resource/App/Base.php' => self::PARENT,
+            'src/Resource/App/Child.php' => self::PLAIN_CHILD,
+        ]);
+        $parser = new CountingParser();
+        $query = new ResourceFactsQuery(parser: $parser);
+
+        $first = $query->describeInWorkspace($workspace, 'app://self/child');
+        $parses = $parser->parseCount;
+        $second = $query->describeInWorkspace($workspace, 'app://self/child');
+
+        self::assertSame($first, $second);
+        self::assertSame($parses, $parser->parseCount);
+    }
+
     public function testTheParentsFileIsAmongTheEvidence(): void
     {
         $workspace = $this->project([

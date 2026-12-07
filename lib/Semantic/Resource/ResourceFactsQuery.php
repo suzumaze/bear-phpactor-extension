@@ -65,12 +65,13 @@ final class ResourceFactsQuery
 
     /**
      * A result stays valid while the Resource file, every other file it was built from (parents, traits, the
-     * project's composer.json) and the answer to "does this parent name resolve to a file" are unchanged.
+     * project's composer.json) and the answer to "which file does this parent name resolve to" are unchanged.
      *
      * @var array<string,array{
      *     fingerprint:string,
      *     dependencies:array<string,string>,
      *     unresolved:list<string>,
+     *     resolved:array<string,string>,
      *     inheritance:ResourceObjectInheritance|null,
      *     result:SemanticResult<ResourceFacts|null>
      * }>
@@ -159,7 +160,7 @@ final class ResourceFactsQuery
         $class = PhpClassDeclaration::findInSource($source, $path->value->absolute, $this->parser);
         if (!$class instanceof ClassDeclaration) {
             $result = SemanticResult::parseError();
-            $this->cacheResult($cacheKey, $fingerprint, [], [], null, $result);
+            $this->cacheResult($cacheKey, $fingerprint, [], [], [], null, $result);
 
             return $result;
         }
@@ -320,6 +321,7 @@ final class ResourceFactsQuery
             $fingerprint,
             array_values(array_diff($dependencies, [$path->value->absolute])),
             $reader->unresolvedNames(),
+            $reader->resolvedNames(),
             $reader->inheritance(),
             $result,
         );
@@ -416,6 +418,7 @@ final class ResourceFactsQuery
      *     fingerprint:string,
      *     dependencies:array<string,string>,
      *     unresolved:list<string>,
+     *     resolved:array<string,string>,
      *     inheritance:ResourceObjectInheritance|null,
      *     result:SemanticResult<ResourceFacts|null>
      * } $entry
@@ -436,6 +439,13 @@ final class ResourceFactsQuery
                 return false;
             }
         }
+        // One that did may now resolve to another file: Composer takes a file under a longer PSR-4 prefix first, and
+        // one can appear there while the file that was read stays as it is.
+        foreach ($entry['resolved'] as $name => $file) {
+            if ($entry['inheritance']?->fileForFqn((string) $name) !== $file) {
+                return false;
+            }
+        }
 
         return true;
     }
@@ -443,6 +453,7 @@ final class ResourceFactsQuery
     /**
      * @param list<string> $dependencies absolute paths of the other files the result was built from
      * @param list<string> $unresolved names that did not resolve to a file
+     * @param array<string,string> $resolved names that resolved to a file, and the file
      * @param SemanticResult<ResourceFacts|null> $result
      */
     private function cacheResult(
@@ -450,6 +461,7 @@ final class ResourceFactsQuery
         string $fingerprint,
         array $dependencies,
         array $unresolved,
+        array $resolved,
         ?ResourceObjectInheritance $inheritance,
         SemanticResult $result,
     ): void {
@@ -465,6 +477,7 @@ final class ResourceFactsQuery
             'fingerprint' => $fingerprint,
             'dependencies' => $recorded,
             'unresolved' => $unresolved,
+            'resolved' => $resolved,
             'inheritance' => $inheritance,
             'result' => $result,
         ];

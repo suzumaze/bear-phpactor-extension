@@ -118,6 +118,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   again by name through PSR-4, so when `autoload-dev` maps the same namespace to a directory of fakes and both
   directories declare the class, the constant came from the fake's file. The Resource and the parents the chain was
   read through are answered from the files they were read from; other classes are still found through PSR-4.
+- A cached result is refreshed when a parent, trait or constant holder it was read through now resolves to another
+  file. Composer takes a file under a longer PSR-4 prefix first, so a file that appears under `autoload-dev`'s
+  `App\Resource\Page\ => tests/Fake/...` becomes the parent while the file that was read stays as it is, which the
+  file checks alone did not see. Each class name a result was read through is recorded with its file and looked up
+  again before the result is reused (as the names that did not resolve already were).
 
 ## [0.3.14] - 2026-12-03
 
