@@ -327,5 +327,76 @@ the human-readable conventions documented here, not a replacement for those conv
 - `tools/latency.php`: measure cold and warm definition latency.
 - `tools/verify-invariants.php`: check end-to-end LSP invariants mechanically.
 - `tools/verify-kata-conventions.php`: measure convention-based Schema reach in BEAR.Kata.
+- `tools/qr-graph-parity.php`: compare the extension's output with `qr-graph dump` (see below).
 
 These tools require an explicit target application and are not run by the normal unit-test suite.
+
+### Checking the extension against `qr-graph`
+
+[`qr-graph`](https://github.com/bearsunday/BEAR.QueryRepositoryGraph) reads the same source declarations as
+this extension (`#[Cacheable]`, `#[Embed]`, `#[Refresh]`, `#[Purge]`, ...) and prints them as a cache graph.
+Where both report the same fact they must agree, so a disagreement means one of them misreads the code.
+
+```bash
+cd /path/to/bear-app && vendor/bin/qr-graph dump > dump.jsonl       # meta.version 7
+php tools/qr-graph-parity.php /path/to/bear-app /path/to/dump.jsonl
+```
+
+One JSON line per finding (`axis`, `uri`, `side` = `dump_only` / `extension_only` / `differs`, `dump`,
+`extension`, `source`), then a `summary` line. Exit code 0 means no finding, 1 findings, 2 a dump that cannot be
+used (any `meta.version` but 7). The check does not depend on `qr-graph`; its unit tests use a hand-written dump.
+It has been verified on a public application and on a private application.
+
+What each count in the summary is a count of is in its `axisNotes`; the ones that are easy to misread:
+
+- `node` joins the two sides on the class `bear/resource/resolve` gives a URI, not on its spelling (qr-graph
+  writes `blog-posting` where the extension lists `blogPosting`); the pairs that differ are printed. `nodeRoundTrip`
+  checks that every URI the extension lists resolves back to the class it was listed for.
+- `cacheable` is the presence of `#[Cacheable]` on both sides. `cacheableArguments` compares the arguments written
+  by name against the dump field of the same name; an argument that cannot be compared (positional, not a
+  literal, no dump field) is counted and listed under `cacheableArguments.notCompared`, and is never an
+  agreement.
+- `refresh`, `purge` and `dependsOn` are compared on the written `uri` argument (by name, a full URI): the
+  extension does not resolve them. `embed` and `collection` compare the target the extension resolved. A
+  constant expression (`self::BASE . '/item{?id}'`, `Routes::STOCK`) counts as written by the string the
+  extension evaluated it to. A positional, unevaluated or path-only argument is not comparable and is counted in
+  `writtenArgumentsNotComparable`; the check holds no constructor positions and no rule for qualifying a path.
+- `methods` lists only what qr-graph would list: a method that declares something it reads there (`#[Refresh]`
+  and `#[Purge]` on a write method only, `#[DependsOn]` on `onGet` only), and every write method of a class that
+  has an `onGet`. Any other method of the extension is `unobservable`, not a disagreement. The extension reads
+  inherited methods as PHP does (the nearest parent's, unless the class redeclares it), and `#[DependsOn]` on
+  every `onGet()` up the chain, as qr-graph does.
+- `layout` compares, per resource, the layout class, its name and the rel and target of each part in order. The
+  parts are not under `embed`, in the dump or in the extension. qr-graph lists a layout only on a resource that
+  has an `onGet()` and that BEAR.Resource accepts, so an extension layout without one is `unobservable`, and one
+  with a problem (`multiple_layouts`, `no_own_embed`, `rel_in_layout_and_method`) is a difference.
+- `notExercised` lists the axes neither side has a single declaration of, and `notCompared` what only one side
+  reports: the dump fields the extension does not report (none at present) and `purgeAll`, the number of
+  `#[PurgeAll]` the extension found, which qr-graph's dump has no field for.
+
+Where the extension reads less than PHP does, it says so, and the check never counts that as agreement. These are
+the differences from qr-graph, which reflects the loaded classes:
+
+- Constants are evaluated from source: strings, integers, `.`, array `+`, array literals and `self::` / `parent::`
+  / `Fqcn::X` constants of readable classes. Enum cases, global constants, floats, booleans, `null`, `::class`,
+  `static::`, calls, interpolated or escaped strings, constants of traits or interfaces and constants in classes
+  that cannot be read are refused: the relation stays unresolved with a `detail` (`constant_not_read: X::Y`). An
+  `#[Embed]` left unresolved is a finding (`differs`, showing the reason); the `uri` of a `#[Refresh]`, `#[Purge]`
+  or `#[DependsOn]` and the `href` of a collection `#[Link]` that cannot be read are counted in
+  `writtenArgumentsNotComparable` and each hides one dump entry (`skipped`), which is not matched.
+- Classes come from the project's PSR-4 map and, for `vendor/`, from the maps Composer generated, read as text.
+  Without an installed `vendor/`, a parent or a constant of a package is not read. `methodsIncomplete`
+  (`parent_not_read`, `trait_not_read`, `trait_declares_resource_method`, `trait_adaptation`) says that the method list may be
+  missing methods.
+- A class attribute is a layout only if its class extends `AbstractResourceLayout`, which needs that class read:
+  `classAttributesNotRead` lists the attributes whose class (or a parent of it) was not, and each one masks one
+  dump layout instead of being taken for "no layout". `appliesToOnGet: "unknown"` is a layout on a class whose
+  chain could not be read, where no `onGet()` was found.
+- qr-graph lists any public method whose name starts with `on`; the extension lists the `on` + capital letter ones
+  BEAR.Resource calls.
+
+The extension side is read through the requests an MCP client calls: `bear/resource/list` and
+`bear/resource/attributes`. The method list and the Link/Embed relations the extension resolved are not in the
+attributes response; they come from the facts query the handler is built on (one parse, shared). Only
+`bear/resource/describe` serialises them, and it also composes the application's DI contexts on every call
+(about a second per resource on a small application, over ten on a large one).

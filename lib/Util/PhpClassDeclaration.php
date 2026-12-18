@@ -6,6 +6,7 @@ namespace Suzumaze\BearPhpactor\Util;
 
 use Microsoft\PhpParser\Node;
 use Microsoft\PhpParser\Node\Statement\ClassDeclaration;
+use Microsoft\PhpParser\Node\Statement\TraitDeclaration;
 use Microsoft\PhpParser\Parser;
 use Phpactor\TextDocument\Location;
 
@@ -54,6 +55,31 @@ final class PhpClassDeclaration
     }
 
     /**
+     * ソース文字列から最初のトレイト宣言を返す。トレイトが無ければ null。
+     */
+    public static function findTraitInSource(
+        string $source,
+        ?string $uri = null,
+        ?Parser $parser = null,
+    ): ?TraitDeclaration {
+        $parser ??= new Parser();
+
+        return self::findTraitInNode($parser->parseSourceFile($source, $uri));
+    }
+
+    /** 構文解析済みのファイルの最初のクラス宣言。クラスが無ければ null */
+    public static function firstClass(Node $root): ?ClassDeclaration
+    {
+        return self::findInNode($root);
+    }
+
+    /** 構文解析済みのファイルの最初のトレイト宣言。トレイトが無ければ null */
+    public static function firstTrait(Node $root): ?TraitDeclaration
+    {
+        return self::findTraitInNode($root);
+    }
+
+    /**
      * クラス宣言のクラス名トークンの位置を返す。クラスが無ければファイル先頭 (0,0)。
      */
     public static function location(string $file, ?Parser $parser = null): Location
@@ -64,6 +90,21 @@ final class PhpClassDeclaration
         }
 
         return Location::fromPathAndOffsets($file, $class->name->getStartPosition(), $class->name->getEndPosition());
+    }
+
+    private static function findTraitInNode(Node $node): ?TraitDeclaration
+    {
+        if ($node instanceof TraitDeclaration) {
+            return $node;
+        }
+        foreach ($node->getChildNodes() as $child) {
+            $trait = self::findTraitInNode($child);
+            if ($trait !== null) {
+                return $trait;
+            }
+        }
+
+        return null;
     }
 
     private static function findInNode(Node $node): ?ClassDeclaration

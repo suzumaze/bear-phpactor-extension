@@ -6,14 +6,11 @@ namespace Suzumaze\BearPhpactor\Template;
 
 use Suzumaze\BearPhpactor\Resource\Model\Project;
 use Suzumaze\BearPhpactor\Resource\Model\ResourceUri;
+use Suzumaze\BearPhpactor\Util\BearRelationAttributeArguments;
 use Suzumaze\BearPhpactor\Util\PathGuard;
 use Suzumaze\BearPhpactor\Util\PhpAttributeName;
 use Microsoft\PhpParser\Node\Attribute;
-use Microsoft\PhpParser\Node\DelimitedList\ArgumentExpressionList;
-use Microsoft\PhpParser\Node\Expression\ArgumentExpression;
-use Microsoft\PhpParser\Node\StringLiteral;
 use Microsoft\PhpParser\Parser;
-use Microsoft\PhpParser\Token;
 use Phpactor\ReferenceFinder\DefinitionLocator;
 use Phpactor\ReferenceFinder\Exception\CouldNotLocateDefinition;
 use Phpactor\ReferenceFinder\TypeLocation;
@@ -231,12 +228,13 @@ final class EmbedTemplateDefinitionLocator implements DefinitionLocator
                 continue;
             }
 
-            $arguments = $this->namedStringArguments($node, $source);
-            if (($arguments['rel'] ?? null) !== $relation || !isset($arguments['src'])) {
+            $arguments = BearRelationAttributeArguments::forEmbed($node, $source);
+            $embedSource = $arguments->stringValue('src');
+            if ($arguments->stringValue('rel') !== $relation || $embedSource === null) {
                 continue;
             }
 
-            $uri = $this->embedSourceUri($arguments['src'], $parentUri);
+            $uri = $this->embedSourceUri($embedSource, $parentUri);
             if ($uri === null) {
                 return null;
             }
@@ -259,31 +257,5 @@ final class EmbedTemplateDefinitionLocator implements DefinitionLocator
     private function isEmbedAttribute(Attribute $attribute): bool
     {
         return PhpAttributeName::is($attribute, self::EMBED_FQN);
-    }
-
-    /** @return array<string, string> */
-    private function namedStringArguments(Attribute $attribute, string $source): array
-    {
-        foreach ($attribute->getChildNodes() as $child) {
-            if (!$child instanceof ArgumentExpressionList) {
-                continue;
-            }
-
-            $arguments = [];
-            foreach ($child->getChildNodes() as $argument) {
-                if (!$argument instanceof ArgumentExpression || !$argument->name instanceof Token) {
-                    continue;
-                }
-                if (!$argument->expression instanceof StringLiteral) {
-                    continue;
-                }
-
-                $arguments[$argument->name->getText($source)] = $argument->expression->getStringContentsText();
-            }
-
-            return $arguments;
-        }
-
-        return [];
     }
 }

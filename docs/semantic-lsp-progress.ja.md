@@ -283,10 +283,25 @@ Link/Embed、直接記述された静的なResource client呼び出し、既存�
 `relationsOut`、命令的な呼び出しは`referencesOut`に分け、coverage fieldで解析範囲を明示する。
 内向き関係は件数上限と切り捨て状態を明示する。
 
+Link/Embedの引数は、名前でも位置でも読む。BEAR.Resource 1.36で両属性の先頭にあった
+`array $values`引数が無くなったため、同じ位置引数でも1.36の前後で意味が変わる。PHPを実行せず
+install済みのversionは分からないので、属性ごとに構文だけで読み方を1つに決める。最初の
+名前なし引数が配列リテラルのとき、`values:`が指定されているとき、またはEmbedの名前なし引数が
+3個のときは1.36より前の並びとして読む。このとき`rel`、`src`または`href`、`method`は名前なし引数の
+1・2・3番目で、`$values`配列の文字列キー（`rel`、`src`、`href`、`method`）が位置引数より優先される。
+それ以外は1.36以降の並びとして読み、名前なし引数の0・1・2番目になる。最初の引数がクラス定数など
+の式のときも1.36以降として読む。名前付き引数はどちらの並びでも読める。`$values`が読み切れない
+とき（スプレッド、リテラルでないキー、配列リテラルでない`values:`）は、そこから渡されるかもしれない
+引数を推測せず、未解決として返す。
+
 `bear/resource/attributes`は、Resource classとpublic `on*` methodに付いた対応属性を、
 FQN、引数、保存済みfileのbyte rangeとともに返す。対象は`Alps`、`Cacheable`、
-`CacheableResponse`、`DonutCache`、`HttpCache`、`Purge`、`Refresh`、`Embed`、
-`JsonSchema`、`Link`のallowlistである。静的な文字列・数値・真偽値・nullだけを値として
+`CacheableResponse`、`DependsOn`、`DonutCache`、`HttpCache`、`NoHttpCache`、`Purge`、`PurgeAll`、
+`Refresh`、`RefreshCache`、`Embed`、`JsonSchema`、`Link`のallowlistである。返すのは書かれている
+宣言であり、効いているかどうかではない。たとえば書き込みmethodではないmethodの`Purge`や、classに
+付けた`DependsOn`もそのまま返すが、BEAR.QueryRepository 1.21では効果がない。書き込みでどの
+cacheが無効になるかはここでは判断せず、`bear/query-repository-graph`の
+`qr-graph impact --json`に任せる。静的な文字列・数値・真偽値・nullだけを値として
 確定し、定数や式は`dynamic`として明示する。application PHPはloadも実行もしない。
 属性系responseは`argumentPolicy: {source: "explicit_only", constructorDefaultsExpanded: false}`も返す。
 省略引数はsource syntaxに無かったことだけを意味し、constructorのdefaultが無いとは断定しない。

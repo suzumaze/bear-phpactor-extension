@@ -6,6 +6,131 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- New `tools/qr-graph-parity.php <app-root> <dump.jsonl>`: compares the extension's output with
+  `qr-graph dump` (BEAR.QueryRepositoryGraph, `meta.version` 7) on the declarations both read: the set of
+  resources (and that each listed URI resolves back to its class), request methods, `#[Cacheable]` (presence, and
+  the arguments written by name), `#[CacheableResponse]`, `#[DonutCache]`, `#[HttpCache]` (presence), `#[Embed]`
+  (rel, target, template), explicit `#[Refresh]` / `#[Purge]`, `#[DependsOn]`, `#[Link(rel: 'collection')]` and
+  the layout (class, name and the ordered rel and target of each part). It prints one
+  JSON line per disagreement and a summary with per-axis counts, what each count is a count of, the written
+  arguments that could not be compared and the axes nobody exercised. No dependency on `qr-graph` is added; the
+  tests use a hand-written dump.
+- `#[Link]` and `#[Embed]` are read for both BEAR.Resource layouts. BEAR.Resource 1.36 removed the
+  leading `array $values` parameter, so `#[Embed('author', 'app://self/author')]` put the URI into
+  `rel` and reported `src` as missing. The layout is now decided per attribute from its syntax: a
+  first unnamed argument that is an array literal, a `values:` argument, or an Embed with three
+  unnamed arguments is read as before 1.36 (`rel`, `src`/`href` and `method` are arguments 1, 2
+  and 3, and string keys of the array win), and everything else, including a class constant as the
+  first argument, as 1.36+ (arguments 0, 1 and 2). Named arguments work in both. A `$values` array
+  that cannot be read completely makes the arguments it might supply `unresolved` instead of
+  guessed. The definition jump from an embedded template variable (`{{ author }}`) to the
+  embedded template reads positional `#[Embed]` arguments too; it only read named ones before.
+- `bear/resource/attributes` and `bear/resource/attributeIndex` also return `NoHttpCache` and
+  `RefreshCache`, which BEAR.QueryRepository has had since 2018 and 2021 but the allowlist missed,
+  `DependsOn` (1.20) and `PurgeAll` (1.21), matched by fully
+  qualified class name. They are declarations as written:
+  a `#[Purge]` on a method that is not a write method or a `#[DependsOn]` on a class is reported
+  but has no effect in 1.21. Which cache entries a write invalidates is left to
+  `qr-graph impact --json` of `bear/query-repository-graph`.
+- A class whose parent is found under a shorter PSR-4 prefix is read again. The class lookup took only the
+  single longest matching prefix of `composer.json`, so an `autoload-dev` entry such as
+  `App\Resource\Page\ => tests/Fake/Resource/Page` hid the real parent in `src/Resource/Page` (listed
+  under `App\ => src/`), and a page extending it was not recognised as a Resource. Every matching prefix is
+  tried, longest first, and the first existing file wins, as Composer's autoloader does; a file found for a
+  parent has to declare that class.
+- Each attribute of `bear/resource/attributes` and `bear/resource/attributeIndex` now says where it is written:
+  `file` (workspace-relative), `line` and `declaringClass`; the `byteRange` is an offset in that `file`. A
+  relation of `bear/resource/describe` (`relationsOut`, `relationsOutCoverage.unresolved`) carries its
+  `declaringClass` next to the `sourcePath` and `byteOffset` it already had. Both are the Resource's own file and
+  class until the Resource inherits methods (see below). `tools/qr-graph-parity.php` pairs an `#[Embed]` or
+  `#[Link]` with its relation by file and offset, no longer by offset alone.
+- A Resource that does not redeclare an `on*` method now has its parent's, as PHP calls it. The facts of a
+  class read every parent up to `BEAR\Resource\ResourceObject` through the project's PSR-4 map, and take each
+  public `on[A-Z]*` method once, from the class nearest the Resource (method names compare without regard to
+  case, so `onGET()` overrides `onGet()`). Its `#[Embed]`, `#[Link]`, `#[Refresh]`, `#[Purge]`,
+  `#[CacheableResponse]`, `#[JsonSchema]` and the rest are read from that declaration only: an overriding
+  method hides the parent's. The Resource is the source of its relations (a path-only `src` takes its scheme), while
+  `sourcePath`, `byteOffset`, `line`, `file` and `declaringClass` point into the parent's file, which is also
+  listed in `provenance` and watched by the cache: editing a parent, or a parent that did not exist yet,
+  refreshes the child. Class attributes are the Resource's own (reflection does not return a parent's), as are
+  the `referencesOut` calls. `bear/resource/describe` gives each method its `sourcePath` and `declaringClass`.
+  When the class chain cannot be read completely the reply says why in `methodsIncomplete`
+  (`{reason, name}`: `parent_not_read`, `trait_not_read`, `trait_declares_resource_method`,
+  `trait_adaptation`): methods the Resource inherits may be missing, and a trait that declares no `on*` method
+  (an injection trait) does not count. Diagnostics report a problem in an inherited `#[Embed]` or `#[Link]` once, in the file that writes it.
+- `#[DependsOn]` is read on every `onGet()` up the class chain, as `DependsOnTemplates` in BEAR.QueryRepository
+  and qr-graph read it: a class that overrides `onGet()` still has its parents' dependencies. The effective
+  `onGet()` keeps its own as ordinary attributes; each one on an `onGet()` it overrides is reported as a
+  `DependsOn` attribute of method `onGet` with `origin: overridden` and its own `file` and `declaringClass`.
+  A parent that cannot be read is not guessed at (see `methodsIncomplete`). The parity tool compares all of them
+  on the `dependsOn` axis.
+- A class, parent or trait of an installed package is found through the maps Composer generates, read as text
+  and never run: `vendor/composer/autoload_classmap.php` (class name => file) and `autoload_psr4.php` (a prefix
+  may have several directories, as `BEAR\Sunday\ => [src, src-deprecated]` has). The project's own
+  `composer.json` PSR-4 is tried first, because it describes the sources as they are now while the classmap is a
+  copy from the last `composer dump-autoload`; both are checked to stay inside the project. Before this, every
+  Resource using an injection trait from `vendor` (`ResourceInject`, `AuraSqlInject`) reported
+  `methodsIncomplete: trait_not_read`, although the trait declares no `on*` method.
+- `use` aliases are matched without regard to case when a parent or a trait is named, as PHP does:
+  `use setPath;` after `use Acme\Traits\SetPath;` is `Acme\Traits\SetPath`. The parser resolved it into the
+  current namespace and the trait was reported as `trait_not_read`.
+- `src` of `#[Embed]`, `href` of `#[Link]` and `uri` of `#[DependsOn]`, `#[Refresh]` and `#[Purge]` written as an
+  expression of constants are evaluated without running anything, as qr-graph's reflection sees them: strings and
+  integers, `.` and `+` (arrays: left wins), `[ ... ]` with string keys, parentheses, and `self::X`, `parent::X` or
+  `Fqcn::X` for a constant of a readable class (its parents and `use`d traits are searched, the typed
+  `const int N` too). `self::` and `parent::` are the class that writes the attribute, not the one that inherits
+  it. An evaluated relation says `resolvedFrom: "constant_expression"` and `template` (the evaluated text, with
+  its `{?id}`); the argument keeps `type: "dynamic"` and `value: null` as written, and adds `evaluated` and the
+  `expression` it was read from. Nothing is guessed: a global or enum constant, a `static::` or `$class::` access,
+  a call, an interpolated or escaped double-quoted string, a cycle, a private or protected constant read from
+  outside and a class that cannot be read stay unresolved, now with `detail` (`reason: about`, such as
+  `constant_not_read: Acme\Routes::STOCK`) on the unresolved relation and the argument. This brings the private
+  test application's `embed` axis from 21 disagreements to none.
+- Layouts. A class attribute whose class extends BEAR.Resource's `AbstractResourceLayout` (directly or through
+  other classes) is read as the Resource's layout: `bear/resource/describe` and `bear/resource/attributes` return
+  `layout` (`name`, `class`, the layout class's file and line, the `attribute` that declares it, `appliesToOnGet`,
+  `parts` and `problems`) and `bear/resource/attributeIndex` returns it without the parts. Each entry of the layout's
+  `EMBED` constant (found in the layout class or its parents, evaluated as an `#[Embed]` `src` is, `parent::EMBED +
+  [...]` included) is also a relation of `onGet` with `origin: "layout"`, written in the layout's file, so that
+  `bear/resource/incomingRelations` finds the pages that embed a resource through their layout. What BEAR.Resource
+  rejects when `onGet()` runs is reported as a problem and not thrown: `multiple_layouts` (no part is embedded),
+  `no_own_embed` (no class up to `AbstractResourceLayout` declares `EMBED`) and `rel_in_layout_and_method` (a part
+  and an `#[Embed]` of the effective `onGet()`, inherited ones included, share a `rel`). Like qr-graph, a layout
+  is bound to `onGet()`: `appliesToOnGet` is `false` when the class chain was read completely and has none (no
+  relations, no problems) and `"unknown"` when it could not be read and none was found. A class attribute whose
+  class (or a parent of it) could not be read is listed in `classAttributesNotRead`, never taken for "not a layout";
+  the attributes the extension reads itself and PHP's own are not looked up. An `EMBED` that cannot be evaluated
+  gives `embedUnresolved` and an unresolved relation with `origin: "layout"`, a part that is not a resource URI
+  gives `detail`. `bear/project/diagnostics` reports a missing target of a layout part once, at the entry in the
+  layout's file.
+- `tools/qr-graph-parity.php` counts the `#[PurgeAll]` it finds under the summary's `notCompared.purgeAll`. qr-graph's
+  dump has no field for it, so it is on no axis and is never a finding.
+- A trait method aliased to a Resource method (`use GetTrait { helper as onGet; }`) was read as "no `onGet()`":
+  the trait declares no `on*` method itself. A `use` with an adaptation block (`as`, `insteadof`) in the Resource,
+  a parent or a trait now sets `methodsIncomplete: {reason: "trait_adaptation", name}` (the adapted trait), and a
+  layout on such a class is `appliesToOnGet: "unknown"` instead of "not bound". The block itself is not read.
+- A `rel` written as an expression of constants (`#[Embed(rel: self::REL, ...)]`, `#[Link(Rels::NEXT, ...)]`) is
+  evaluated like `src`; it was read as `rel: ""`, so a layout part and an `#[Embed]` of the same `rel` did not
+  collide (`rel_in_layout_and_method`). A `rel` that cannot be read is an unresolved relation with
+  `argument: "rel"` (and no target), not a relation with an empty `rel`; the parity check counts such an embed or
+  collection link as not comparable (`relNotLiteral`) and masks one dump entry for it.
+- `self::X` (or `Resource::X`) in a Resource's attribute is read from the Resource's own file. The class was looked up
+  again by name through PSR-4, so when `autoload-dev` maps the same namespace to a directory of fakes and both
+  directories declare the class, the constant came from the fake's file. The Resource and the parents the chain was
+  read through are answered from the files they were read from; other classes are still found through PSR-4.
+- A cached result is refreshed when a parent, trait or constant holder it was read through now resolves to another
+  file. Composer takes a file under a longer PSR-4 prefix first, so a file that appears under `autoload-dev`'s
+  `App\Resource\Page\ => tests/Fake/...` becomes the parent while the file that was read stays as it is, which the
+  file checks alone did not see. Each class name a result was read through is recorded with its file and looked up
+  again before the result is reused (as the names that did not resolve already were).
+- Reading the facts of a project parses each class file once while it is unchanged. The files a Resource is read
+  through (its parents, the traits they use, the classes of the constants it evaluates) were parsed again by every
+  Resource that shares them, so the cost grew with the number of Resources times the depth of the chain. They are now
+  kept, bounded by the number of files and their total size, and used again only while the file's text is the
+  same. The longest-prefix-first order of the PSR-4 maps of `composer.json` and `vendor/composer` is kept per file
+  signature instead of being sorted on every lookup. The facts are the same; on a 590-Resource application the
+  cold pass over every Resource went from about 2.5 s to about 2.1 s.
+
 ## [0.3.14] - 2026-12-03
 
 - New request `bear/resource/followLinks`: given a `#link=` URI such as

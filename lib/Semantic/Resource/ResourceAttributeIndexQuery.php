@@ -46,6 +46,8 @@ final class ResourceAttributeIndexQuery
                 $resource,
                 $facts->status,
                 $facts->value instanceof ResourceFacts ? $facts->value->attributes : [],
+                $facts->value instanceof ResourceFacts ? $facts->value->layout : null,
+                $facts->value instanceof ResourceFacts ? $facts->value->classAttributesNotRead : [],
             );
             if ($facts->status === SemanticStatus::Ok) {
                 array_push($provenance, ...$facts->provenance);

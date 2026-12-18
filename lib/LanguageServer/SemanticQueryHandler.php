@@ -41,6 +41,7 @@ use Suzumaze\BearPhpactor\Semantic\Project\ProjectDiagnosticsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceBodyTypeResolver;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceDescription;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceDescriptionQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeArgumentFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeIndex;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceAttributeIndexQuery;
@@ -51,7 +52,10 @@ use Suzumaze\BearPhpactor\Semantic\Resource\ResourceIncomingRelationsQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChain;
 use Suzumaze\BearPhpactor\Semantic\Resource\Link\ResourceLinkChainQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventory;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceMethodFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceInventoryQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceLayoutFact;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceLayoutPartFact;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceQuery;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceReference;
 use Suzumaze\BearPhpactor\Semantic\Resource\ResourceReferences;
@@ -340,6 +344,7 @@ final class SemanticQueryHandler implements Handler
             fn (ResourceFacts $facts): array => [
                 'resource' => $this->resourceData($facts->resource),
                 'attributes' => array_map($this->resourceAttributeData(...), $facts->attributes),
+                ...$this->layoutMembers($facts->layout, $facts->classAttributesNotRead),
                 'argumentPolicy' => $this->attributeArgumentPolicy(),
             ],
         ));
@@ -374,6 +379,8 @@ final class SemanticQueryHandler implements Handler
                         'resource' => $this->resourceData($item->resource),
                         'status' => $item->status->value,
                         'attributes' => array_map($this->resourceAttributeData(...), $item->attributes),
+                        // the layout without its parts: describeResourceAttributes has them
+                        ...$this->layoutMembers($item->layout, $item->classAttributesNotRead, false),
                     ],
                     $index->items,
                 ),
@@ -1147,6 +1154,14 @@ final class SemanticQueryHandler implements Handler
             'methods' => array_map(
                 fn ($method): array => [
                     'name' => $method->name,
+                    // The method is written in this file and class; for an inherited method that is the parent's,
+                    // and the byte ranges and lines of its responseBody are in it.
+                    'sourcePath' => $method->file === ''
+                        ? $this->relativePath($facts->resource->file)
+                        : $method->file,
+                    'declaringClass' => $method->declaringClass === ''
+                        ? $facts->resource->fqn
+                        : $method->declaringClass,
                     'parameters' => array_map(
                         static fn ($parameter): array => [
                             'name' => $parameter->name,
@@ -1176,7 +1191,7 @@ final class SemanticQueryHandler implements Handler
                             ? [] : ['inferredTypes' => [
                                 'source' => 'phpactor',
                                 'items' => $this->bodyTypeResolver->resolve(
-                                    $facts->resource->file,
+                                    $this->methodFile($facts, $method),
                                     $method->responseShape->valueRanges,
                                 ),
                             ]]),
@@ -1184,6 +1199,8 @@ final class SemanticQueryHandler implements Handler
                 ],
                 $facts->methods,
             ),
+            ...($facts->methodsIncomplete === null ? [] : ['methodsIncomplete' => $facts->methodsIncomplete]),
+            ...$this->layoutMembers($facts->layout, $facts->classAttributesNotRead),
             ...($facts->declaredBody === null ? [] : ['declaredBody' => [
                 'source' => 'docblock',
                 'tag' => $facts->declaredBody->tag,
@@ -1315,6 +1332,71 @@ final class SemanticQueryHandler implements Handler
             'sourcePath' => $this->relativePath($relation->sourceFile),
             'byteOffset' => $relation->byteOffset,
             'line' => $relation->line,
+            ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
+            // why `not_literal`: what stopped the evaluation of the expression, as `reason: about`
+            ...($relation->detail === null ? [] : ['detail' => $relation->detail]),
+            ...($relation->origin === null ? [] : ['origin' => $relation->origin]),
+        ];
+    }
+
+    /** Absolute path of the file that declares the method: the parent's when the Resource inherits it */
+    private function methodFile(ResourceFacts $facts, ResourceMethodFact $method): string
+    {
+        if ($method->file === '' || $this->workspace->value === null) {
+            return $facts->resource->file;
+        }
+
+        return rtrim($this->workspace->value->root(), '/') . '/' . $method->file;
+    }
+
+    /**
+     * `layout` and `classAttributesNotRead`, each absent when there is nothing to say.
+     *
+     * @param list<string> $notRead
+     * @return array<string,mixed>
+     */
+    private function layoutMembers(?ResourceLayoutFact $layout, array $notRead, bool $withParts = true): array
+    {
+        return [
+            ...($layout === null ? [] : ['layout' => $this->layoutData($layout, $withParts)]),
+            // class attributes whose class was not read: whether they are layouts is not known
+            ...($notRead === [] ? [] : ['classAttributesNotRead' => $notRead]),
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private function layoutData(ResourceLayoutFact $layout, bool $withParts): array
+    {
+        return [
+            'name' => $layout->name,
+            'class' => $layout->class,
+            ...($layout->file === '' ? [] : ['sourcePath' => $layout->file]),
+            'line' => $layout->line,
+            // where the layout attribute is written, in the Resource class
+            'attribute' => [
+                'sourcePath' => $layout->attributeFile,
+                'byteRange' => ['start' => $layout->attributeByteStart, 'end' => $layout->attributeByteEnd],
+                'line' => $layout->attributeLine,
+            ],
+            // `true` when the Resource has an onGet(), `false` when it has none (the layout embeds nothing),
+            // `"unknown"` when the class chain could not be read completely and none was found
+            'appliesToOnGet' => $layout->appliesToOnGet ?? 'unknown',
+            ...($layout->embedDeclaredIn === null ? [] : ['embedDeclaredIn' => $layout->embedDeclaredIn]),
+            ...($layout->embedUnresolved === null ? [] : ['embedUnresolved' => $layout->embedUnresolved]),
+            ...($withParts ? ['parts' => array_map(
+                static fn (ResourceLayoutPartFact $part): array => [
+                    'rel' => $part->rel,
+                    ...($part->targetUri === null ? [] : ['targetUri' => $part->targetUri->uri()]),
+                    ...($part->template === null ? [] : ['template' => $part->template]),
+                    ...($part->detail === null ? [] : ['detail' => $part->detail]),
+                    'sourcePath' => $part->file,
+                    'byteRange' => ['start' => $part->byteStart, 'end' => $part->byteEnd],
+                    'line' => $part->line,
+                    'declaringClass' => $part->declaringClass,
+                ],
+                $layout->parts,
+            )] : ['partCount' => count($layout->parts)]),
+            'problems' => $layout->problems,
         ];
     }
 
@@ -1331,6 +1413,12 @@ final class SemanticQueryHandler implements Handler
             'sourcePath' => $this->relativePath($relation->sourceFile),
             'byteOffset' => $relation->byteOffset,
             'line' => $relation->line,
+            ...($relation->declaringClass === '' ? [] : ['declaringClass' => $relation->declaringClass]),
+            // `layout`: a part of the Resource's layout, written in the layout class's file
+            ...($relation->origin === null ? [] : ['origin' => $relation->origin]),
+            // `src` or `href` is an expression of constants that was evaluated, to `template`
+            ...($relation->resolvedFrom === null ? [] : ['resolvedFrom' => $relation->resolvedFrom]),
+            ...($relation->template === null ? [] : ['template' => $relation->template]),
         ];
     }
 
@@ -1347,6 +1435,15 @@ final class SemanticQueryHandler implements Handler
                     'name' => $argument->name,
                     'type' => $argument->valueType,
                     'value' => $argument->value,
+                    // The URI argument (`src`, `href`, `uri`) written as an expression of constants: type and value
+                    // stay "dynamic" (as written); `evaluated` is what the expression evaluates to, `detail` why it
+                    // could not be.
+                    ...($argument->evaluated === null ? [] : ['evaluated' => [
+                        'value' => $argument->evaluated,
+                        'resolvedFrom' => ResourceAttributeArgumentFact::EVALUATED_FROM_CONSTANTS,
+                    ]]),
+                    ...($argument->detail === null ? [] : ['detail' => $argument->detail]),
+                    ...($argument->expression === null ? [] : ['expression' => $argument->expression]),
                 ],
                 $attribute->arguments,
             ),
@@ -1354,6 +1451,11 @@ final class SemanticQueryHandler implements Handler
                 'start' => $attribute->byteStart,
                 'end' => $attribute->byteEnd,
             ],
+            // The byte range and line are in this file: the Resource's own, or the parent's of an inherited method.
+            'file' => $attribute->file,
+            'line' => $attribute->line,
+            'declaringClass' => $attribute->declaringClass,
+            ...($attribute->origin === null ? [] : ['origin' => $attribute->origin]),
         ];
     }
 
