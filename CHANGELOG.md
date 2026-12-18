@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.15] - 2026-12-18
+
 - New `tools/qr-graph-parity.php <app-root> <dump.jsonl>`: compares the extension's output with
   `qr-graph dump` (BEAR.QueryRepositoryGraph, `meta.version` 7) on the declarations both read: the set of
   resources (and that each listed URI resolves back to its class), request methods, `#[Cacheable]` (presence, and
