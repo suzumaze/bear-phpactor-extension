@@ -27,7 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   embedded template reads positional `#[Embed]` arguments too; it only read named ones before.
 - `bear/resource/attributes` and `bear/resource/attributeIndex` also return `NoHttpCache` and
   `RefreshCache`, which BEAR.QueryRepository has had since 2018 and 2021 but the allowlist missed,
-  `DependsOn` (1.20) and `PurgeAll` (on BEAR.QueryRepository's 1.x branch after 1.21.0), matched by fully
+  `DependsOn` (1.20) and `PurgeAll` (1.21), matched by fully
   qualified class name. They are declarations as written:
   a `#[Purge]` on a method that is not a write method or a `#[DependsOn]` on a class is reported
   but has no effect in 1.21. Which cache entries a write invalidates is left to
