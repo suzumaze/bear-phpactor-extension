@@ -56,6 +56,7 @@ final readonly class ResourceTemplateQuery
         string $resourceUri,
         string $engine,
         ?string $contextPath = null,
+        ?string $applicationContext = null,
     ): SemanticResult {
         if (!$this->supports($engine)) {
             return SemanticResult::unsupported();
@@ -69,7 +70,13 @@ final readonly class ResourceTemplateQuery
         if (!in_array($resource->status, [SemanticStatus::Ok, SemanticStatus::Ambiguous], true)) {
             return SemanticResult::failure($resource->status);
         }
-        $qiqRoot = $this->qiqRoot($workspace, $project->value, $engine, $resource->value?->file);
+        $qiqRoot = $this->qiqRoot(
+            $workspace,
+            $project->value,
+            $engine,
+            $resource->value?->file,
+            applicationContext: $applicationContext,
+        );
         if ($qiqRoot->value === null) {
             return SemanticResult::failure($qiqRoot->status);
         }
