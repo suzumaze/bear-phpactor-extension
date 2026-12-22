@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `bear/resource/describe` is fast from the second call on in applications with more than 2,000 PHP files. The
+  directory bindings were kept only when the context discovery had read every file, so a large application
+  discovered and composed its contexts on every call. A discovery that stopped at the limit is now kept too, and
+  reused while the files it read and the directories it listed are the same; adding or removing one of those files
+  discovers again.
+- `bear/resource/describe` with `applicationContext` finds the Qiq template through that context alone. The context
+  was used for the JSON Schema directories only. A context that does not install Qiq still falls back to all contexts.
+
 ## [0.3.15] - 2026-12-18
 
 - New `tools/qr-graph-parity.php <app-root> <dump.jsonl>`: compares the extension's output with

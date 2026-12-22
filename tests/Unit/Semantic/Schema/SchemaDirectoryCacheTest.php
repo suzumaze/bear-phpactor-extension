@@ -8,18 +8,23 @@ use FilesystemIterator;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use ReflectionProperty;
 use SplFileInfo;
 use Suzumaze\BearPhpactor\Semantic\App\AppContextListQuery;
 use Suzumaze\BearPhpactor\Semantic\App\ContextDiscoveryTrace;
 use Suzumaze\BearPhpactor\Semantic\Di\Composition\BearPackageComposition;
 use Suzumaze\BearPhpactor\Semantic\Di\Composition\ClassSourceIndex;
 use Suzumaze\BearPhpactor\Semantic\Di\Composition\ModuleInterpreter;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceDescriptionQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\ResourceFactsQuery;
 use Suzumaze\BearPhpactor\Semantic\Schema\SchemaDirectoryQuery;
+use Suzumaze\BearPhpactor\Semantic\Template\QiqTemplateRoot;
 use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
 
 use function array_column;
 use function bin2hex;
 use function copy;
+use function count;
 use function dirname;
 use function file_get_contents;
 use function file_put_contents;
@@ -162,6 +167,104 @@ final class SchemaDirectoryCacheTest extends TestCase
         );
 
         self::assertFalse($this->stillAnswers($trace));
+    }
+
+    public function testATruncatedDiscoveryIsReusedWhileItReadsTheSameFiles(): void
+    {
+        [$trace, $limit] = $this->discoverTruncated();
+        self::assertFalse($trace->complete());
+        self::assertTrue($trace->reusable());
+        self::assertTrue($trace->stillAnswers($this->workspace()->accessPolicy(), $limit));
+
+        // The listing changes, the files read do not.
+        file_put_contents($this->root . '/src/notes.txt', 'not PHP');
+
+        self::assertTrue($trace->stillAnswers($this->workspace()->accessPolicy(), $limit));
+    }
+
+    public function testATruncatedDiscoveryIsRepeatedWhenAFileMovesTheLimit(): void
+    {
+        [$trace, $limit] = $this->discoverTruncated();
+
+        file_put_contents($this->root . '/src/Added.php', "<?php\n");
+
+        self::assertFalse($trace->stillAnswers($this->workspace()->accessPolicy(), $limit));
+    }
+
+    public function testATruncatedDiscoveryIsRepeatedWhenNothingIsLeftOutAnyMore(): void
+    {
+        [$trace, $limit] = $this->discoverTruncated();
+
+        // The files read stay; the one past the limit goes, so the scan is no longer truncated.
+        $this->remove($this->root . '/src/Zz');
+
+        self::assertFalse($trace->stillAnswers($this->workspace()->accessPolicy(), $limit));
+    }
+
+    public function testAnApplicationPastTheFileLimitIsNotDiscoveredTwice(): void
+    {
+        $many = $this->root . '/src/Many';
+        mkdir($many);
+        for ($i = 0; $i <= AppContextListQuery::MAX_FILES; ++$i) {
+            file_put_contents($many . '/F' . $i . '.php', "<?php\n");
+        }
+        $first = $this->qiq();
+        self::assertTrue($first['contextDiscovery']['scanTruncated']);
+
+        $shared = (new ReflectionProperty(SchemaDirectoryQuery::class, 'shared'))->getValue();
+        self::assertCount(1, $shared);
+        self::assertSame($first, $this->qiq());
+    }
+
+    public function testANamedContextAnswersForQiqAlone(): void
+    {
+        $this->testANewEntryPointAndModuleAreFound();
+        $workspace = $this->workspace();
+        $project = $workspace->project(null)->value;
+        self::assertNotNull($project);
+        $root = fn (?string $context): ?string => QiqTemplateRoot::inWorkspace(
+            $workspace,
+            $project,
+            null,
+            applicationContext: $context,
+        )->value;
+
+        self::assertSame($this->root . '/templates', $root('html-app'));
+        self::assertSame($this->root . '/var/qiq/template', $root('prod-html-app'));
+        self::assertNull($root(null));
+        // `app` installs no Qiq, so the contexts are read as if none had been named, and they disagree.
+        self::assertNull($root('app'));
+    }
+
+    public function testDescribeFindsTheTemplateOfTheNamedContext(): void
+    {
+        $this->testANewEntryPointAndModuleAreFound();
+        $describe = function (?string $context): array {
+            $description = (new ResourceDescriptionQuery(new ResourceFactsQuery()))->describeInWorkspace(
+                $this->workspace(),
+                'page://self/index',
+                applicationContext: $context,
+            )->value;
+            self::assertNotNull($description);
+
+            return array_column($description->templates, 'templateFile');
+        };
+
+        self::assertSame([$this->root . '/templates/Page/Index.php'], $describe('html-app'));
+        self::assertSame([], $describe(null));
+    }
+
+    /** @return array{0: ContextDiscoveryTrace, 1: int} a scan that leaves exactly the last file out */
+    private function discoverTruncated(): array
+    {
+        mkdir($this->root . '/src/Zz/Zz/Zz/Zz/Zz', 0777, true);
+        file_put_contents($this->root . '/src/Zz/Zz/Zz/Zz/Zz/Last.php', "<?php\n");
+        $limit = count($this->discover()->snapshot->filePaths()) - 1;
+        $trace = new ContextDiscoveryTrace();
+        (new AppContextListQuery($limit))->listInWorkspace($this->workspace(), limit: 100, trace: $trace);
+        self::assertFalse($trace->snapshot->has($this->root . '/src/Zz/Zz/Zz/Zz/Zz/Last.php'));
+
+        return [$trace, $limit];
     }
 
     public function testComposingTheDirectoriesReadsNoResourceFile(): void

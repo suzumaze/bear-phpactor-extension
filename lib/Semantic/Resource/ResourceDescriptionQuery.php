@@ -91,6 +91,7 @@ final class ResourceDescriptionQuery
                 $facts->resource,
                 $engine,
                 $directories,
+                $applicationContext,
             );
             if ($template->status === SemanticStatus::Ok && $template->value !== null) {
                 $templates[] = $template->value;

@@ -104,7 +104,7 @@ final readonly class AppContextListQuery
             $this->collectForwarderCalls($scannedFiles, $forwarders, $workspace, $parser, $contexts, $unresolved);
         }
         $unresolved = $this->withoutAnsweredSites($unresolved, $forwarders);
-        $trace?->finish($forwarders, !$walk->hasPending() && $skipped === 0);
+        $trace?->finish($forwarders, truncated: $walk->hasPending(), skipped: $skipped > 0);
         ksort($contexts);
         $items = [];
         foreach ($contexts as $context => $sources) {

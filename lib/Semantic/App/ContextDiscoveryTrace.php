@@ -46,7 +46,9 @@ final class ContextDiscoveryTrace
     /** @var array<string, list<string>> file => callee keys, until the forwarders are known */
     private array $calls = [];
 
-    private bool $complete = true;
+    private bool $truncated = false;
+
+    private bool $skipped = false;
 
     public function __construct()
     {
@@ -92,8 +94,11 @@ final class ContextDiscoveryTrace
         $this->relevant[$file] = true;
     }
 
-    /** @param bool $complete false when the walk stopped early: the cache then never reuses it */
-    public function finish(ContextForwarderIndex $forwarders, bool $complete): void
+    /**
+     * @param bool $truncated the walk stopped at its limit with paths left
+     * @param bool $skipped a file could not be read or was too large
+     */
+    public function finish(ContextForwarderIndex $forwarders, bool $truncated, bool $skipped): void
     {
         foreach ($forwarders->forwarderKeys() as $key) {
             $this->forwarders[$key] = true;
@@ -107,12 +112,23 @@ final class ContextDiscoveryTrace
             }
         }
         $this->calls = [];
-        $this->complete = $complete;
+        $this->truncated = $truncated;
+        $this->skipped = $skipped;
     }
 
+    /** Whether every file was read. */
     public function complete(): bool
     {
-        return $this->complete;
+        return !$this->truncated && !$this->skipped;
+    }
+
+    /**
+     * Whether {@see stillAnswers()} can vouch for the answer later. A walk that stopped at its limit
+     * can be repeated: it lists breadth first, so the same listings give the same files.
+     */
+    public function reusable(): bool
+    {
+        return !$this->skipped;
     }
 
     /**
@@ -134,7 +150,12 @@ final class ContextDiscoveryTrace
             while (count($current) < $maxFiles && ($entry = $walk->next()) !== null) {
                 $current[$entry[0]] = true;
             }
-            if ($walk->hasPending() || count($current) + count($this->required) >= $maxFiles) {
+            if ($this->truncated) {
+                // One file more or less moves the point where the walk stops, and with it what was read.
+                if (!$walk->hasPending() || !$this->readExactly($current)) {
+                    return false;
+                }
+            } elseif ($walk->hasPending() || count($current) + count($this->required) >= $maxFiles) {
                 return false;
             }
             foreach (array_keys($current) as $file) {
@@ -181,6 +202,22 @@ final class ContextDiscoveryTrace
         }
         if ($listing !== null) {
             $this->snapshot->replaceDirectories($listing);
+        }
+
+        return true;
+    }
+
+    /** @param array<string, true> $files */
+    private function readExactly(array $files): bool
+    {
+        $read = $this->snapshot->filePaths();
+        if (count($read) !== count($files)) {
+            return false;
+        }
+        foreach ($read as $file) {
+            if (!isset($files[$file])) {
+                return false;
+            }
         }
 
         return true;

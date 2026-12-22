@@ -34,6 +34,9 @@ final class QiqTemplateRoot
      * Composing the contexts takes a while, so a caller that looks up many templates in one request
      * passes one SchemaDirectoryQuery to all of them; it keeps the compositions for that request only.
      *
+     * A named context that installs Qiq answers alone. One that does not, such as an API context, says
+     * nothing about templates, so every context is read as if none had been named.
+     *
      * @param string|null $file an absolute file of the project, used to pick the project and its contexts
      * @return SemanticResult<string|null> the absolute directory
      */
@@ -42,6 +45,7 @@ final class QiqTemplateRoot
         Project $project,
         ?string $file,
         ?SchemaDirectoryQuery $directories = null,
+        ?string $applicationContext = null,
     ): SemanticResult {
         $convention = SemanticResult::ok($project->root() . '/' . TemplatePathResolver::QIQ_ROOT);
         if ((new ClassSourceIndex($project->root(), $workspace->root()))->find('BEAR\\QiqModule\\QiqModule') === null) {
@@ -49,7 +53,11 @@ final class QiqTemplateRoot
         }
 
         $relative = $file === null ? null : $workspace->accessPolicy()->inspectExisting($file)->value?->relative;
-        $configuration = ($directories ?? new SchemaDirectoryQuery())->inspect($workspace, $relative, 'qiq', null);
+        $directories ??= new SchemaDirectoryQuery();
+        $configuration = $directories->inspect($workspace, $relative, 'qiq', $applicationContext);
+        if ($applicationContext !== null && $configuration['candidates'] === []) {
+            $configuration = $directories->inspect($workspace, $relative, 'qiq', null);
+        }
         $bound = array_unique(array_column($configuration['candidates'], 'directory'));
 
         return match (true) {
