@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.16] - 2026-12-23
+
 - `bear/resource/describe` is fast from the second call on in applications with more than 2,000 PHP files. The
   directory bindings were kept only when the context discovery had read every file, so a large application
   discovered and composed its contexts on every call. A discovery that stopped at the limit is now kept too, and
