@@ -553,6 +553,26 @@ final class ResourceLinkChainQueryTest extends TestCase
         self::assertSame('ok', $declared['hops'][1]['status']);
     }
 
+    public function testFollowsAnHrefWithATemplateInItsQueryAndStopsAtOneInItsPath(): void
+    {
+        foreach (['default', 'declared'] as $linker) {
+            $walk = $this->follow('page://self/templated#link=self:goByQuery', linker: $linker)->walks[$linker];
+            self::assertSame('ok', $walk['hops'][0]['status']);
+            self::assertSame('page://self/item?itemId={id}', $walk['hops'][0]['request']['uri']);
+            self::assertSame('page://self/item', $walk['hops'][0]['to']['uri']);
+            self::assertSame([['name' => 'id', 'source' => 'body']], $walk['hops'][0]['link']['hrefVariables']);
+            self::assertSame('ok', $walk['end']['status']);
+
+            $walk = $this->follow('page://self/templated#link=self:goByPath', linker: $linker)->walks[$linker];
+            self::assertSame('unresolved_href', $walk['hops'][0]['status']);
+            self::assertSame('template_in_path', $walk['hops'][0]['reason']);
+        }
+
+        $walk = $this->follow('page://self/templated#link=self:goRelative', linker: 'declared')->walks['declared'];
+        self::assertSame('ok', $walk['hops'][0]['status']);
+        self::assertSame('page://self/item', $walk['hops'][0]['to']['uri']);
+    }
+
     public function testStopsWhenTheLocationOfAResponseAnswersAnotherRedirect(): void
     {
         // 実行では LinkException: the Location of page://self/again, redirects again

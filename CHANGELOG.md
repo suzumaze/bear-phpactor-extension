@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   discovered and composed its contexts on every call. A discovery that stopped at the limit is now kept too, and
   reused while the files it read and the directories it listed are the same; adding or removing one of those files
   discovers again.
+- `bear/resource/followLinks` follows an `href` with a template in its query value, such as
+  `app://self/author?id={authorId}`. It stopped there with `unresolved_href` (`template_in_path`), although the template
+  is not in the path and the linker follows it at run time. A template in the path (`app://self/author/{id}`) still stops.
 - `bear/resource/describe` with `applicationContext` finds the Qiq template through that context alone. The context
   was used for the JSON Schema directories only. A context that does not install Qiq still falls back to all contexts.
 

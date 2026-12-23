@@ -51,22 +51,12 @@ final readonly class DeclaredLink
 
     /**
      * href のパスの途中にテンプレートが入っていて (`{id}`、`{/id}`)、行き先を1つに決められないか。
-     * `{?a}` `{&a}` `{#a}` はパスの外に展開されるので、行き先は変わらない。
+     * `{?a}` `{&a}` `{#a}` はパスの外に展開され、文字の `?` か `#` より後ろ (`?id={id}`) は
+     * もうパスではないので、行き先は変わらない。`{?a}` は a が無ければ消えるので、その後ろはまだパスとみなす。
      */
     public function hrefPathIsDynamic(): bool
     {
-        if ($this->href === null) {
-            return false;
-        }
-        if (preg_match_all('/\{([^{}]?)/', $this->href, $found) === false) {
-            return false;
-        }
-        foreach ($found[1] as $operator) {
-            if (!in_array($operator, ['?', '&', '#'], true)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->href !== null
+            && preg_match('/\A(?:[^?#{]|\{[?&#][^{}]*\})*+\{/', $this->href) === 1;
     }
 }
