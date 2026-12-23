@@ -157,7 +157,7 @@ final class SchemaDirectoryQuery
             if ($discovery === null && $context === null) {
                 $trace = new ContextDiscoveryTrace();
                 $discovery = $this->discover($workspace, $resourceFile, $trace);
-                $cacheable = $trace->complete();
+                $cacheable = $trace->reusable();
             }
             $result = $this->composeContexts($workspace, $classes, $app, $context, $discovery);
         } else {

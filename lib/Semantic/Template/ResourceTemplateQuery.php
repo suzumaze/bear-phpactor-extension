@@ -90,6 +90,7 @@ final readonly class ResourceTemplateQuery
         ResourceResolution $resource,
         string $engine,
         ?SchemaDirectoryQuery $directories = null,
+        ?string $applicationContext = null,
     ): SemanticResult {
         if (!$this->supports($engine)) {
             return SemanticResult::unsupported();
@@ -103,7 +104,14 @@ final readonly class ResourceTemplateQuery
         if ($project->value === null) {
             return SemanticResult::failure($project->status);
         }
-        $qiqRoot = $this->qiqRoot($workspace, $project->value, $engine, $path->value->absolute, $directories);
+        $qiqRoot = $this->qiqRoot(
+            $workspace,
+            $project->value,
+            $engine,
+            $path->value->absolute,
+            $directories,
+            $applicationContext,
+        );
         if ($qiqRoot->value === null) {
             return SemanticResult::failure($qiqRoot->status);
         }
@@ -232,9 +240,10 @@ final readonly class ResourceTemplateQuery
         string $engine,
         ?string $file,
         ?SchemaDirectoryQuery $directories = null,
+        ?string $applicationContext = null,
     ): SemanticResult {
         return $engine === TemplateReference::ENGINE_QIQ
-            ? QiqTemplateRoot::inWorkspace($workspace, $project, $file, $directories)
+            ? QiqTemplateRoot::inWorkspace($workspace, $project, $file, $directories, $applicationContext)
             : SemanticResult::ok($this->conventionalQiqRoot($project));
     }
 
