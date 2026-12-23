@@ -95,6 +95,7 @@ final class ProjectInfoQueryTest extends TestCase
             'aopApplications',
             'attributeCatalog',
             'resourceLinkChain',
+            'uriResolutionContext',
         ], $result->value->capabilities);
         self::assertSame('phpactor_did_change_protocol_conflict', $result->value->compatibilityIssues[0]->code);
         self::assertStringNotContainsString(

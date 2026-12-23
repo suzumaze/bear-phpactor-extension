@@ -142,6 +142,7 @@ final class ProjectInfoQuery
             'aopApplications',
             'attributeCatalog',
             'resourceLinkChain',
+            'uriResolutionContext',
         ];
     }
 

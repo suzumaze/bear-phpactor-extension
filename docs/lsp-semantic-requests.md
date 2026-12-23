@@ -490,19 +490,19 @@ load module PHP, construct a DI container, or execute the application.
 | `bear/aop/pointcuts` | `{contextPath?, interceptor?, limit?, offset?, applicationContext?}` | `{items, total, offset, truncated, scannedModules, unresolved, interceptor, applicationContext}` |
 | `bear/aop/applications` | `{applicationContext, uri?, interceptor?, attribute?, method?, contextPath?, limit?, offset?, detail?, includeUnknowns?}` | `{applicationContext, items, total, offset, truncated, unknowns, unknownTotal, unresolvedPointcutTotal, coverage}` |
 | `bear/attribute/catalog` | `{applicationContext?, attribute?, contextPath?, limit?, offset?}` | `{applicationContext, items, total, offset, truncated, scannedFiles, skippedFiles, scanTruncated, unknowns, unknownTotal, coverage}` |
-| `bear/resource/resolve` | `{uri, contextPath?}` | `{uri, fqn, path}` |
+| `bear/resource/resolve` | `{uri, contextPath?, applicationContext?}` | `{uri, fqn, path}` |
 | `bear/resource/list` | `{scheme?, prefix?, limit?, offset?}` | `{resources, total, offset, truncated}` |
 | `bear/resource/describe` | `{uri, contextPath?, incomingLimit?, applicationContext?}` | `{resource, methods[{name, parameters, responseBody, sourcePath, declaringClass}], methodsIncomplete?, layout?, classAttributesNotRead?, declaredBody?, relationsOut, relationsOutCoverage, referencesOut, referencesOutCoverage, relationsIn, templates, schemas}` |
-| `bear/resource/attributes` | `{uri, contextPath?}` | `{resource, attributes, layout?, classAttributesNotRead?, argumentPolicy}` |
+| `bear/resource/attributes` | `{uri, contextPath?, applicationContext?}` | `{resource, attributes, layout?, classAttributesNotRead?, argumentPolicy}` |
 | `bear/resource/attributeIndex` | `{scheme?, prefix?, limit?, offset?}` | `{items[{resource, status, attributes, layout?, classAttributesNotRead?}], total, offset, truncated, argumentPolicy}` |
-| `bear/resource/incomingRelations` | `{uri, contextPath?, limit?}` | `{resource, available, items, total, truncated, unresolved, unresolvedTotal, unresolvedTruncated}` |
-| `bear/resource/references` | `{uri, contextPath?, limit?}` | `{resource, references, total, truncated}` |
-| `bear/resource/followLinks` | `{uri, contextPath?, method?, linker?}` | `{uri, status, message?, segment?, root, links, walks, divergesAt}` |
+| `bear/resource/incomingRelations` | `{uri, contextPath?, limit?, applicationContext?}` | `{resource, available, items, total, truncated, unresolved, unresolvedTotal, unresolvedTruncated}` |
+| `bear/resource/references` | `{uri, contextPath?, limit?, applicationContext?}` | `{resource, references, total, truncated}` |
+| `bear/resource/followLinks` | `{uri, contextPath?, method?, linker?, applicationContext?}` | `{uri, status, message?, segment?, root, links, walks, divergesAt}` |
 | `bear/contract/compare` | `{uri, method?, schemaKind?, descriptorId?, contextPath?, applicationContext?}` | `{resource, method, schemaKind, surfaces, comparison}` |
 | `bear/route/resolve` | `{route, contextPath?}` | `{route, resource}` |
 | `bear/sql/resolve` | `{queryId, contextPath?}` | `{queryId, path}` |
 | `bear/template/resolve` | `{engine, name, contextPath?}` | `{engine, name, path}` |
-| `bear/template/forResource` | `{uri, engine, contextPath?}` | `{resource, engine, path, searched}` |
+| `bear/template/forResource` | `{uri, engine, contextPath?, applicationContext?}` | `{resource, engine, path, searched}` |
 | `bear/alps/resolveDescriptor` | `{descriptorId, contextPath?}` | `{descriptorId, profilePath, byteOffset}` |
 | `bear/alps/describeDescriptor` | `{descriptorId, contextPath?}` | `{descriptorId, profilePath, byteOffset, type, name, rt, href, rel, doc, def, tag, title, relationsOut, relationsIn}` |
 | `bear/schema/resolveNamed` | `{fileName, kind, contextPath?}` | `{kind, source, path, titleByteOffset, resource}` |
@@ -533,6 +533,24 @@ with identical status, directory and origin into `candidateGroups[].applicationC
 Counts and provisional/completeness flags remain inline. Schema lookup keeps full candidates.
 `contract_schema_unresolved` in diagnostic `skippedChecks` means contract comparison
 could not fully inspect an explicit schema; zero diagnostics does not mean it was checked.
+
+Every request that takes a Resource URI (`bear/resource/resolve`, `describe`, `attributes`,
+`incomingRelations`, `references`, `followLinks`, `bear/contract/compare`, `bear/schema/forResource`,
+`describeForResource` and `bear/template/forResource`) finds the Resource by BEAR's class convention.
+With `applicationContext`, `coverage.uriResolution` says whether that context uses the same rule:
+
+- `standard`: BEAR.Resource's own rule applies. It looks for the class at the URI exactly, so a Resource
+  with `resolvedVia: heuristic` is not what this context would find at that URI.
+- `application_defined`: the application binds its own `SchemeCollectionInterface` or `FactoryInterface`,
+  which may rewrite a URI. `replacedBy[]` gives `type`, `name`, `target`, `module`, `path` and `line` of each
+  binding. That PHP is neither run nor imitated, so the Resource found, or not found, is an estimate.
+- `unknown`: the modules do not say; `reason` is `context_module_not_found`, `scheme_collection_not_bound`,
+  `binding_target_unknown`, `app_module_not_found`, `project_not_found` or `invalid_context_name`.
+
+`provisional: true` means some module code could not be read, so a replacement may be missing from the answer.
+The `uriResolutionContext` capability of `bear/project/info` says that the extension gives this report.
+The report is attached to `not_found` as well, and never changes which Resource is found. For
+`bear/template/forResource` the context also selects the Qiq template directory, as in `describe`.
 
 AOP `detail` accepts `compact` (default), `full`, or `shared`. Shared output replaces
 an item's `chain` with `chainId`, resolved through that page's `chains` dictionary.

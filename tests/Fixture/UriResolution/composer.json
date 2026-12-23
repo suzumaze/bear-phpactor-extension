@@ -1,0 +1,10 @@
+{
+    "name": "vendor/uri-resolution",
+    "autoload": {
+        "psr-4": {
+            "Vendor\\App\\": "src/",
+            "BEAR\\Package\\": "framework/Package/",
+            "BEAR\\Resource\\": "framework/Resource/"
+        }
+    }
+}

@@ -68,6 +68,7 @@ use Suzumaze\BearPhpactor\Semantic\Result\SemanticResult;
 use Suzumaze\BearPhpactor\Semantic\Result\SemanticStatus;
 use Suzumaze\BearPhpactor\Semantic\Route\RouteQuery;
 use Suzumaze\BearPhpactor\Semantic\Route\RouteResolution;
+use Suzumaze\BearPhpactor\Semantic\Schema\SchemaDirectoryQuery;
 use Suzumaze\BearPhpactor\Semantic\Schema\SchemaFacts;
 use Suzumaze\BearPhpactor\Semantic\Schema\SchemaFactsQuery;
 use Suzumaze\BearPhpactor\Semantic\Schema\SchemaQuery;
@@ -281,9 +282,14 @@ final class SemanticQueryHandler implements Handler
     }
 
     /** @return Promise<array<string,mixed>> */
-    public function resolveResource(string $uri, ?string $contextPath = null): Promise
-    {
-        return new Success($this->query(
+    public function resolveResource(
+        string $uri,
+        ?string $contextPath = null,
+        ?string $applicationContext = null,
+    ): Promise {
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->resourceQuery->resolveInWorkspace($workspace, $uri, $contextPath),
             fn (ResourceResolution $resolution): array => $this->resourceData($resolution),
@@ -322,7 +328,9 @@ final class SemanticQueryHandler implements Handler
         int $incomingLimit = ResourceIncomingRelationsQuery::DEFAULT_LIMIT,
         ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->resourceDescriptionQuery->describeInWorkspace(
                     $workspace,
@@ -336,9 +344,14 @@ final class SemanticQueryHandler implements Handler
     }
 
     /** @return Promise<array<string,mixed>> */
-    public function describeResourceAttributes(string $uri, ?string $contextPath = null): Promise
-    {
-        return new Success($this->query(
+    public function describeResourceAttributes(
+        string $uri,
+        ?string $contextPath = null,
+        ?string $applicationContext = null,
+    ): Promise {
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->resourceFactsQuery->describeInWorkspace($workspace, $uri, $contextPath),
             fn (ResourceFacts $facts): array => [
@@ -411,8 +424,11 @@ final class SemanticQueryHandler implements Handler
         string $uri,
         ?string $contextPath = null,
         int $limit = ResourceIncomingRelationsQuery::DEFAULT_LIMIT,
+        ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->resourceIncomingRelationsQuery->findInWorkspace($workspace, $uri, $contextPath, $limit),
             fn (ResourceIncomingRelations $relations): array => [
@@ -427,8 +443,11 @@ final class SemanticQueryHandler implements Handler
         string $uri,
         ?string $contextPath = null,
         int $limit = ResourceReferencesQuery::DEFAULT_LIMIT,
+        ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->resourceReferencesQuery->findInWorkspace($workspace, $uri, $contextPath, $limit),
             fn (ResourceReferences $references): array => [
@@ -455,8 +474,11 @@ final class SemanticQueryHandler implements Handler
         ?string $contextPath = null,
         string $method = 'get',
         ?string $linker = null,
+        ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->resourceLinkChainQuery->followInWorkspace($workspace, $uri, $contextPath, $method, $linker),
             static fn (ResourceLinkChain $chain): array => [
@@ -480,7 +502,9 @@ final class SemanticQueryHandler implements Handler
         ?string $contextPath = null,
         ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->contractComparisonQuery->compareInWorkspace(
                     $workspace,
@@ -568,10 +592,19 @@ final class SemanticQueryHandler implements Handler
         string $engine,
         ?string $contextPath = null,
         bool $includeDependencies = false,
+        ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
-                $this->resourceTemplateQuery->resolveInWorkspace($workspace, $uri, $engine, $contextPath),
+                $this->resourceTemplateQuery->resolveInWorkspace(
+                    $workspace,
+                    $uri,
+                    $engine,
+                    $contextPath,
+                    $applicationContext,
+                ),
             fn (ResourceTemplateResolution $resolution): array => [
                 ...(!$includeDependencies || $this->workspace->value === null ? [] : [
                     'dependencies' => (new TemplateDependenciesQuery())->inspect(
@@ -637,7 +670,9 @@ final class SemanticQueryHandler implements Handler
         ?string $method = null,
         ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 (new ResourceSchemaQuery())->resolveInWorkspace(
                     $workspace,
@@ -672,7 +707,9 @@ final class SemanticQueryHandler implements Handler
         ?string $method = null,
         ?string $applicationContext = null,
     ): Promise {
-        return new Success($this->query(
+        return new Success($this->uriQuery(
+            $contextPath,
+            $applicationContext,
             fn (WorkspaceContext $workspace): SemanticResult =>
                 $this->schemaFactsQuery->describeForResourceInWorkspace(
                     $workspace,
@@ -989,6 +1026,33 @@ final class SemanticQueryHandler implements Handler
         }
 
         return $this->envelope($query($this->workspace->value), $normalize);
+    }
+
+    /**
+     * A query that starts from a Resource URI. With a context, `coverage.uriResolution` says whether that context
+     * finds Resources by the convention the answer used; the Resource found stays the same, also when not found.
+     *
+     * @template TValue
+     * @param callable(WorkspaceContext): SemanticResult<TValue|null> $query
+     * @param callable(TValue): array<string,mixed> $normalize
+     * @return array<string,mixed>
+     */
+    private function uriQuery(
+        ?string $contextPath,
+        ?string $applicationContext,
+        callable $query,
+        callable $normalize,
+    ): array {
+        $envelope = $this->query($query, $normalize);
+        if ($applicationContext !== null && $this->workspace->value !== null) {
+            $envelope['coverage']['uriResolution'] = (new SchemaDirectoryQuery())->uriResolution(
+                $this->workspace->value,
+                $contextPath,
+                $applicationContext,
+            );
+        }
+
+        return $envelope;
     }
 
     /**

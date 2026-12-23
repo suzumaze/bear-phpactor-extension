@@ -10,13 +10,15 @@ use Suzumaze\BearPhpactor\Semantic\Di\Composition\BearPackageComposition;
 use Suzumaze\BearPhpactor\Semantic\Di\Composition\ClassSourceIndex;
 use Suzumaze\BearPhpactor\Semantic\Di\Composition\ModuleInterpreter;
 use Suzumaze\BearPhpactor\Semantic\Di\DiContainerQuery;
+use Suzumaze\BearPhpactor\Semantic\Resource\UriResolutionReader;
 use Suzumaze\BearPhpactor\Semantic\Workspace\SourceSnapshot;
 use Suzumaze\BearPhpactor\Semantic\Workspace\WorkspaceContext;
 use Suzumaze\BearPhpactor\Util\PathGuard;
 
 /**
  * Reads only the directory bindings a Resource's files are found by: the two schema directories and
- * Qiq's template directory. Application code is never executed.
+ * Qiq's template directory; and, from the same composition, whether the context resolves URIs with BEAR's own
+ * rule. Application code is never executed.
  *
  * Qiq is installed only by the contexts that render HTML, so for `qiq` a context that never binds the
  * directory is left out instead of counting as a disagreement.
@@ -99,6 +101,31 @@ final class SchemaDirectoryQuery
             'appDirAssumption' => 'composer_project_root',
             'runtimeObserved' => false,
         ];
+    }
+
+    /**
+     * Whether the named context resolves Resource URIs with BEAR's own rule. It is read from the composition
+     * the directories come from, so a request that needs both composes the context once.
+     *
+     * @return array<string, mixed>
+     */
+    public function uriResolution(WorkspaceContext $workspace, ?string $file, string $context): array
+    {
+        $project = $workspace->project($file)->value;
+        $answer = match (true) {
+            preg_match('/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/D', $context) !== 1
+                => UriResolutionReader::unknown('invalid_context_name'),
+            $project === null => UriResolutionReader::unknown('project_not_found'),
+            default => $this->compose(
+                $workspace,
+                $project->root(),
+                $file,
+                $project->psr4(),
+                $context,
+            )['contexts'][$context]['uriResolution'] ?? UriResolutionReader::unknown('app_module_not_found'),
+        };
+
+        return ['applicationContext' => $context, ...$answer, 'runtimeObserved' => false];
     }
 
     /**
@@ -251,6 +278,7 @@ final class SchemaDirectoryQuery
                     $result['compositionComplete'] = false;
                 }
             }
+            $result['contexts'][$name]['uriResolution'] = UriResolutionReader::read($container, $interpreter);
             $qualifiers = [
                 'response' => 'json_schema_dir',
                 'request' => 'json_validate_dir',

@@ -87,7 +87,8 @@
             "handler": "resolveResource",
             "parameters": [
                 {"name": "uri", "type": "string", "required": true},
-                {"name": "contextPath", "type": "string|null", "required": false, "default": null}
+                {"name": "contextPath", "type": "string|null", "required": false, "default": null},
+                {"name": "applicationContext", "type": "string|null", "required": false, "default": null}
             ],
             "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
             "successDataKeys": ["uri", "canonicalUri", "resolvedVia", "fqn", "path"]
@@ -148,7 +149,8 @@
             "handler": "describeResourceAttributes",
             "parameters": [
                 {"name": "uri", "type": "string", "required": true},
-                {"name": "contextPath", "type": "string|null", "required": false, "default": null}
+                {"name": "contextPath", "type": "string|null", "required": false, "default": null},
+                {"name": "applicationContext", "type": "string|null", "required": false, "default": null}
             ],
             "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
             "successDataKeys": ["resource", "attributes", "argumentPolicy"]
@@ -170,7 +172,8 @@
             "parameters": [
                 {"name": "uri", "type": "string", "required": true},
                 {"name": "contextPath", "type": "string|null", "required": false, "default": null},
-                {"name": "limit", "type": "int", "required": false, "default": 50}
+                {"name": "limit", "type": "int", "required": false, "default": 50},
+                {"name": "applicationContext", "type": "string|null", "required": false, "default": null}
             ],
             "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
             "successDataKeys": ["resource", "available", "items", "total", "truncated", "unresolved", "unresolvedTotal", "unresolvedTruncated"]
@@ -180,7 +183,8 @@
             "parameters": [
                 {"name": "uri", "type": "string", "required": true},
                 {"name": "contextPath", "type": "string|null", "required": false, "default": null},
-                {"name": "limit", "type": "int", "required": false, "default": 50}
+                {"name": "limit", "type": "int", "required": false, "default": 50},
+                {"name": "applicationContext", "type": "string|null", "required": false, "default": null}
             ],
             "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
             "successDataKeys": ["resource", "references", "total", "truncated"]
@@ -191,7 +195,8 @@
                 {"name": "uri", "type": "string", "required": true},
                 {"name": "contextPath", "type": "string|null", "required": false, "default": null},
                 {"name": "method", "type": "string", "required": false, "default": "get"},
-                {"name": "linker", "type": "string|null", "required": false, "default": null}
+                {"name": "linker", "type": "string|null", "required": false, "default": null},
+                {"name": "applicationContext", "type": "string|null", "required": false, "default": null}
             ],
             "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
             "successDataKeys": ["uri", "status", "root", "links", "walks", "divergesAt"]
@@ -245,7 +250,8 @@
                 {"name": "uri", "type": "string", "required": true},
                 {"name": "engine", "type": "string", "required": true},
                 {"name": "contextPath", "type": "string|null", "required": false, "default": null},
-                {"name": "includeDependencies", "type": "bool", "required": false, "default": false}
+                {"name": "includeDependencies", "type": "bool", "required": false, "default": false},
+                {"name": "applicationContext", "type": "string|null", "required": false, "default": null}
             ],
             "successEnvelopeKeys": ["status", "data", "candidates", "provenance"],
             "successDataKeys": ["resource", "engine", "path", "searched"]

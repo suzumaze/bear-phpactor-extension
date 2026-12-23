@@ -13,6 +13,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   discovers again.
 - `bear/resource/describe` with `applicationContext` finds the Qiq template through that context alone. The context
   was used for the JSON Schema directories only. A context that does not install Qiq still falls back to all contexts.
+- Every request that takes a Resource URI accepts `applicationContext` (new for `bear/resource/resolve`,
+  `attributes`, `incomingRelations`, `references`, `followLinks` and `bear/template/forResource`) and then reports in
+  `coverage.uriResolution` whether that context finds Resources by BEAR's own rule. An application can bind its own
+  `SchemeCollectionInterface` or `FactoryInterface` and rewrite a URI in PHP; that PHP is neither run nor imitated, so
+  the answer is `application_defined` with the file and line of the binding, and the Resource found is an estimate.
+  Which Resource is found does not change, and answers without a context are the same as before.
 
 ## [0.3.15] - 2026-12-18
 
